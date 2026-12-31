@@ -1,0 +1,75 @@
+name: Release
+# A pushed tag builds the archives and puts them into a draft release; publishing it is left to a person.
+# Started by hand it only builds: the archives stay with the run.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Steam Runtime 3 "sniper" SDK 3.0.20261209.273065: glibc 2.31, GCC 14, SDL3, Vulkan headers, glslang.
+    container: registry.gitlab.steamos.cloud/steamrt/sniper/sdk@sha256:538467fc0dac5d84a4ebea9ca6533605bc2e0afba3b0707b5ac4bb37fbbd19d1
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version
+        run: |
+          version=dev
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            version=${GITHUB_REF_NAME#v}
+            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z.]+)?$ ]] || { echo "Not a version: $version"; exit 1; }
+            grep -qF "## $version - " CHANGELOG.md || { echo "CHANGELOG.md has no $version"; exit 1; }
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: JSON for Modern C++ 3.12.0
+        run: |
+          mkdir -p build/include/nlohmann
+          curl -fsSL --retry 3 -o build/include/nlohmann/json.hpp https://github.com/nlohmann/json/releases/download/v3.12.0/json.hpp
+          echo 'aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63  build/include/nlohmann/json.hpp' | sha256sum -c
+      - name: Build
+        run: CXX=g++-14 CPATH=$PWD/build/include make -j"$(nproc)" dist VERSION="$VERSION"
+      - name: Check files, GLIBC, GLIBCXX and CXXABI
+        run: GLIBC_MAX=2.31 tests/release.sh "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            out/YharnamMap-Linux-*.tar.gz
+            out/YharnamMap-Linux-*.zip
+            out/SHA256SUMS
+          if-no-files-found: error
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Draft release
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          version=${GITHUB_REF_NAME#v}
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then echo "$GITHUB_REF_NAME has a release already"; exit 1; fi
+          awk -v h="## $version - " 'index($0, "## ") == 1 { on = index($0, h) == 1; next } on' CHANGELOG.md > notes.md
+          pre=(); if [[ $version == *-* ]]; then pre=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag "${pre[@]}" \
+            --title "YharnamMap-Linux $version" --notes-file notes.md dist/*

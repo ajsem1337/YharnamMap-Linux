@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed git glslang sdl3 vulkan-headers vulkan-icd-loader nlohmann-json stb unzip
+        run: pacman -Syu --noconfirm --needed git glslang sdl3 vulkan-headers vulkan-icd-loader nlohmann-json stb unzip zip python
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -22,10 +22,9 @@ jobs:
         run: |
           bash -n install.sh
           bash -n tests/run.sh
+          bash -n tests/release.sh
           make -j2 all out/mock-game out/pad out/state out/floors out/compass
       - name: Check release archive
         run: |
           make dist VERSION=ci
-          tar -tzf out/YharnamMap-Linux-ci-x86_64.tar.gz > /tmp/files
-          grep -Fx 'YharnamMap-Linux-ci-x86_64/out/libyharnam_map.so' /tmp/files
-          if grep -Ei '(/data/|\.dll$|yharnam\.(art|map|marks)$|pins\.json$)' /tmp/files; then exit 1; fi
+          tests/release.sh ci

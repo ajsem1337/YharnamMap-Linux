@@ -9,7 +9,7 @@ Independent implementation using [ScarletWong’s Map of Yharnam](https://www.ne
 
 ## Install
 
-**Alpha** · Linux x86-64 · Bloodborne 1.09 · Vulkan with BC7 · glibc 2.43 or newer · Bash and unzip  
+**Alpha** · Linux x86-64 · Bloodborne 1.09 · Vulkan with BC7 · glibc 2.31 or newer (the AppImage has its own) · Bash and unzip  
 Tested on bbport 0.70-linux.13 with AMD RADV. Other builds may break compatibility.
 
 1. Enable Hunter’s Atlas in bbport, generate its maps and enable lamp travel. Close the game.

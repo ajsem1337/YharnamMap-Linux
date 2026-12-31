@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Release archives are built by GitHub Actions in the Steam Runtime 3 SDK: the library needs glibc 2.31 instead of 2.43.
+- The release is also there as a ZIP.
+
 ## 0.2.0-alpha - 2026-12-31
 
 - Compass while playing, laid out as in the original and drawn with its artwork: directions by the camera, beacons,

@@ -23,12 +23,13 @@ out/floors: tests/floors.cpp src/map_data.cpp ; @mkdir -p out; $(CXX) -std=c++20
 out/pad: tests/pad.cpp build/src/map_data.o build/src/progress.o build/src/pins.o build/src/map_view.o build/src/map_ui.o $(filter-out %vulkan.o,$(patsubst %.cpp,build/%.o,$(IM))) $(wildcard src/*.h) ; @mkdir -p out; $(CXX) $(F) $(CXXFLAGS) $(filter-out %.h,$^) -o $@
 VERSION ?= dev
 P := YharnamMap-Linux-$(VERSION)-x86_64
-dist: out/libyharnam_map.so # the release archive: no map data in it
-	rm -rf out/$(P) out/$(P).tar.gz; mkdir -p out/$(P)/out out/$(P)/layer out/$(P)/licenses
+dist: out/libyharnam_map.so # the release archives, the same files in both: no map data in them
+	rm -rf out/$(P) out/$(P).tar.gz out/$(P).zip out/SHA256SUMS; mkdir -p out/$(P)/out out/$(P)/layer out/$(P)/licenses
 	cp install.sh README.md CHANGELOG.md LICENSE out/$(P)/; cp layer/yharnam_map.json out/$(P)/layer/
 	cp third_party/imgui/LICENSE.txt out/$(P)/licenses/imgui.txt; cp third_party/bcdec-LICENSE.txt out/$(P)/licenses/bcdec.txt
 	cp third_party/nlohmann-json-LICENSE.txt out/$(P)/licenses/nlohmann-json.txt
 	strip -o out/$(P)/out/libyharnam_map.so $<
 	tar -C out --sort=name --owner=0 --group=0 --numeric-owner -czf out/$(P).tar.gz $(P)
+	cd out && zip -q -X -r $(P).zip $(P) && sha256sum $(P).tar.gz $(P).zip > SHA256SUMS
 clean: ; rm -rf build out
 .PHONY: all test dist clean
