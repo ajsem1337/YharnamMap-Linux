@@ -176,7 +176,8 @@ make
 
 ## Licence
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). Notices of the included libraries are in [third_party](third_party).
+GPL-3.0-or-later, see [LICENSE](LICENSE). Notices of the included libraries are in `third_party/`, and in
+`licenses/` in the release archive.
 
 A fan work, not connected with Sony Interactive Entertainment or FromSoftware. *Bloodborne* is a trademark of Sony
 Interactive Entertainment. No game files are included.
