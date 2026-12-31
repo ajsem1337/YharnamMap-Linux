@@ -11,6 +11,6 @@ First public version. Tested on one computer with bbport 0.70-linux.13 and game 
 - Gamepad, keyboard and mouse. View, N, M and the quick menu's *Map* tile open the map.
 - Installer that takes the data out of the mod's archive, and removes everything but your markers again.
 
-Not tested: HDR output, NVIDIA and Intel GPUs, Steam Deck, online play and Seamless Co-op, other bbport versions. The M
+Not tested: HDR and 10-bit output, NVIDIA and Intel GPUs, Steam Deck, online play and Seamless Co-op, other bbport versions. The M
 key and the replacement of Hunter's Atlas opened in other ways were tested only without the game. See the README for
 all known limitations.

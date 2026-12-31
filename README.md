@@ -126,8 +126,8 @@ On one computer: CachyOS, Radeon RX 7900 GRE (RADV), bbport 0.70-linux.13, game 
 | | |
 |---|---|
 | In the game | opening with View and from the *Map* tile, going back to the quick menu, the list of lit lamps against the save, travel to a lamp |
-| By automated tests only, without the game | the M key, replacing Hunter's Atlas when it is opened in another way, SDR output at 1280×800, 1920×1080 and 3440×1440 |
-| Not tested | HDR output, NVIDIA and Intel GPUs, Steam Deck, online play and Seamless Co-op, other bbport versions |
+| By automated tests only, without the game | the M key, replacing Hunter's Atlas when it is opened in another way, SDR output at 1920×1080 and 3440×1440 |
+| Not tested | HDR and 10-bit output, NVIDIA and Intel GPUs, Steam Deck, online play and Seamless Co-op, other bbport versions |
 
 ## Known limitations
 
