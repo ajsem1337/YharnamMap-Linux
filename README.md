@@ -3,13 +3,13 @@
 ![Made with AI](https://raw.githubusercontent.com/ajsem1337/ajsem1337/main/assets/made-with-ai.svg)
 [![CI](https://img.shields.io/github/actions/workflow/status/ajsem1337/YharnamMap-Linux/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=F2C9DC&label=CI&labelColor=161B22)](https://github.com/ajsem1337/YharnamMap-Linux/actions/workflows/ci.yml)
 
-Native Vulkan map for Bloodborne on [bbport Linux](https://github.com/ayozetr/bloodborne_linux). Track your position, switch floors, travel to lit lamps and mark points of interest.
+Native Vulkan map for Bloodborne on [bbport Linux](https://github.com/ayozetr/bloodborne_linux). Track your position, switch floors, travel to lit lamps, mark points of interest and find your way with an in-game compass.
 
 Independent implementation using [ScarletWong’s Map of Yharnam](https://www.nexusmods.com/bloodborne/mods/899). Download the map data separately.
 
 ## Install
 
-**Alpha** · Linux x86-64 · Bloodborne 1.09 · Vulkan with BC7 · Bash and unzip  
+**Alpha** · Linux x86-64 · Bloodborne 1.09 · Vulkan with BC7 · glibc 2.43 or newer · Bash and unzip  
 Tested on bbport 0.70-linux.13 with AMD RADV. Other builds may break compatibility.
 
 1. Enable Hunter’s Atlas in bbport, generate its maps and enable lamp travel. Close the game.
@@ -42,6 +42,17 @@ Open **Map** from the quick menu or tap **View** / **N**. Hold View for gestures
 | Back / close | B | Esc |
 
 Travel is disabled during boss fights. Some dungeon items have no completion flag.
+
+### Compass
+
+A strip at the top of the screen turns with the camera and hides in menus, dialogue, cutscenes and loading screens. Bloodborne 1.09 only. Switch it, or any part of it, in **Map settings** (LB / O):
+
+| Setting | Shows | Default |
+|---|---|---|
+| Beacons | Your beacons, numbered | On |
+| Markers | Your markers | On |
+| Lost blood echoes | Where you left them | On |
+| Points nearby | Up to 7 uncollected points around you, of the categories chosen in **Points of interest** | Off |
 
 **Log** `~/.local/share/yharnam-map/map.log` · [GPL-3.0-or-later](LICENSE)
 

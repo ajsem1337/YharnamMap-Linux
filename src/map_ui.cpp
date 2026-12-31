@@ -363,7 +363,7 @@ void MapView::AskInput() {
 
 // --- the lists
 int MapView::Rows() const {
-    return list_ == List::Menu ? 5 : list_ == List::Lamps ? int(Lit().size()) : int(d_.kinds.size()) + 1;
+    return list_ == List::Menu ? 10 : list_ == List::Lamps ? int(Lit().size()) : int(d_.kinds.size()) + 1;
 }
 void MapView::Choose(int row) {
     if (list_ == List::Lamps) {
@@ -381,6 +381,16 @@ void MapView::Choose(int row) {
         case 1: pins.sea = !pins.sea; break;
         case 2: pins.hide_done = !pins.hide_done; break;
         case 3: pins.hide_unlit = !pins.hide_unlit; break;
+        case 4: pins.compass = !pins.compass; break;
+        case 5: pins.compass_beacons = !pins.compass_beacons; break;
+        case 6: pins.compass_markers = !pins.compass_markers; break;
+        case 7: pins.compass_echoes = !pins.compass_echoes; break;
+        case 8:
+            pins.compass_points = !pins.compass_points;
+            if (pins.compass_points && shown_.empty())
+                Notice(pl_ ? "Kompas pokaże kategorie włączone na liście Punkty"
+                           : "The compass shows the kinds switched on in Points");
+            break;
         default: return SetAsk(Ask::Clear);
         }
         return Save();
@@ -453,14 +463,33 @@ void MapView::Panel(ImDrawList *l) {
                        4 * ui_, 0, 1.6f * ui_);
         if (over && ImGui::IsMouseClicked(0)) chosen = i;
         if (list_ == List::Menu) {
-            const std::string name[] = {t("Cały arkusz", "Whole sheet"), t("Morze", "Sea"),
+            const std::string name[] = {t("Cały arkusz", "Whole sheet"),
+                                        t("Morze", "Sea"),
                                         t("Zebrane punkty", "Collected points"),
                                         t("Nieodkryte lampy", "Lamps not lit yet"),
+                                        t("Kompas", "Compass"),
+                                        t("Sygnały", "Beacons"),
+                                        t("Znaczniki", "Markers"),
+                                        t("Utracone tętnienia krwi", "Lost blood echoes"),
+                                        t("Pobliskie punkty", "Points nearby"),
                                         t("Usuń znaczniki i sygnały", "Remove markers and beacons")};
-            const bool on[] = {false, pins.sea, !pins.hide_done, !pins.hide_unlit, false};
-            Text(l, {x0 + 40 * ui_, y}, 25 * ui_, pale, name[i], 0, .5f, .7f);
-            if (i >= 1 && i <= 3)
-                Text(l, {size_.x - 34 * ui_, y}, 22 * ui_, grey, on[i] ? t("tak", "on") : t("nie", "off"), 1, .5f, .7f);
+            const bool on[] = {false,
+                               pins.sea,
+                               !pins.hide_done,
+                               !pins.hide_unlit,
+                               pins.compass,
+                               pins.compass_beacons,
+                               pins.compass_markers,
+                               pins.compass_echoes,
+                               pins.compass_points,
+                               false};
+            const bool part = i >= 5 && i <= 8; // of the compass: nothing without it
+            const float dim = part && !pins.compass ? .45f : 1;
+            Text(l, {x0 + (part ? 68 : 40) * ui_, y}, (part ? 23 : 25) * ui_, Rgba(232, 226, 208, dim), name[i], 0, .5f,
+                 .7f);
+            if (i >= 1 && i <= 8)
+                Text(l, {size_.x - 34 * ui_, y}, 22 * ui_, Rgba(172, 184, 192, dim),
+                     on[i] ? t("tak", "on") : t("nie", "off"), 1, .5f, .7f);
             continue;
         }
         if (list_ == List::Lamps) {

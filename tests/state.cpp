@@ -97,10 +97,15 @@ int main(int c, char **v) {
     a.kinds = {"BOSS"};
     a.hide_done = true;
     a.stamp = 7;
+    Is(a.compass && a.compass_beacons && a.compass_markers && a.compass_echoes && !a.compass_points,
+       "the compass at first: all but the points");
+    a.compass_markers = false;
+    a.compass_points = true;
     Is(a.Save(), "written, the folder made");
     Pins b;
     Is(b.Load(f) && b.markers.size() == 1 && b.beacons.size() == 1 && b.beacons[0].level == 2 &&
-           b.beacons[0].x == -3.5f && b.kinds.count("BOSS") && b.hide_done && b.stamp == 7 && b.sea,
+           b.beacons[0].x == -3.5f && b.kinds.count("BOSS") && b.hide_done && b.stamp == 7 && b.sea && b.compass &&
+           b.compass_beacons && !b.compass_markers && b.compass_echoes && b.compass_points,
        "read back the same");
     std::ofstream(f) << "{ broken";
     Pins e;
@@ -110,6 +115,7 @@ int main(int c, char **v) {
         << R"({"markers":[{"page":9,"x":1,"y":1},{"page":0,"stamp":77,"x":1,"y":1},{"page":2,"x":1,"y":1}]})";
     Pins g;
     Is(g.Load(f) && g.markers.size() == 1, "impossible markers are left out");
+    Is(g.compass && !g.compass_points, "a file from before the compass: as at first");
     std::filesystem::remove_all(dir + "/pins-test");
     std::printf("%d failed\n", bad);
     return bad != 0;

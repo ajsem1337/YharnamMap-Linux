@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <future>
 #include <map>
 #include <mutex>
 #include <unordered_map>
@@ -287,7 +288,7 @@ struct Swap {
     VkFormat f;
     VkColorSpaceKHR cs;
     VkExtent2D e;
-    Gfx::Target t;
+    Gfx::Target t, over; // the map's, and the compass's
     std::vector<VkImageView> v;
     std::vector<VkFramebuffer> fb;
     std::vector<VkCommandBuffer> cb;
@@ -310,7 +311,15 @@ struct Dev {
     PFN_vkAllocateCommandBuffers alloc;
     std::vector<VkQueueFamilyProperties> fam;
     std::unordered_map<VkSwapchainKHR, Swap> swaps;
+    // The data is read on a thread of its own when the compass is on, else when the map is first opened.
+    enum class Stage { Idle, Reading, Read, Ready, Failed } stage = Stage::Idle;
     std::unique_ptr<MapData> data;
+    std::future<bool> reading;
+    Pins pins; // until there is a view to hold them
+    bool pins_read = false;
+    bool sheets = false;
+    Compass compass;
+    bool compass_off = false; // after a failure
     std::unique_ptr<MapView> view;
     std::unique_ptr<Gfx> gfx;
     VkCommandPool pool = VK_NULL_HANDLE;
@@ -354,6 +363,7 @@ static void DropSwap(Dev &d, Swap &s) {
     for (auto x : s.fence) g->DestroyFence(d.d, x, nullptr);
     for (auto x : s.done) g->DestroySemaphore(d.d, x, nullptr);
     g->DropTarget(s.t);
+    g->DropTarget(s.over);
     s.fb.clear();
     s.v.clear();
     s.fence.clear();
@@ -372,21 +382,41 @@ static const char *Language() {
         if (l.starts_with(k[0])) return k[1];
     return "engus";
 }
-static bool Start(Dev &d, VkQueue q, uint32_t family) { // the first time the map is opened
-    const std::string home = Env("HOME", "."), dir = Env("YHARNAM_MAP_DATA", ""),
-                      art = Env("YHARNAM_MAP_FONTS",
-                                Env("BB_MAP_ART_DIR", home + "/.local/share/bbport/navigation-map/art")),
-                      lang = Env("YHARNAM_MAP_LANG", Language());
-    const auto t = std::chrono::steady_clock::now();
+static void ReadPins(Dev &d) { // once
+    if (d.pins_read) return;
+    d.pins_read = true;
+    if (!d.pins.Load(Env("YHARNAM_MAP_STATE",
+                         Env("XDG_DATA_HOME", Env("HOME", ".") + "/.local/share") + "/yharnam-map/pins.json")))
+        Log("markers put aside, the file cannot be read: %s", d.pins.error.c_str());
+}
+static void ReadData(Dev &d) {
     d.data = std::make_unique<MapData>();
-    if (!d.data->Load(dir, lang)) {
-        Log("%s", d.data->error.c_str());
-        return false;
+    d.stage = Dev::Stage::Reading;
+    d.reading =
+        std::async(std::launch::async, [m = d.data.get(), dir = Env("YHARNAM_MAP_DATA", ""),
+                                        lang = Env("YHARNAM_MAP_LANG", Language())] { return m->Load(dir, lang); });
+}
+// Everything but the sheets. wait: now; otherwise false until the data has been read.
+static bool Start(Dev &d, VkQueue q, uint32_t family, bool wait) {
+    using Stage = Dev::Stage;
+    if (d.stage == Stage::Ready) return true;
+    if (d.stage == Stage::Failed) return false;
+    if (d.stage == Stage::Idle) ReadData(d);
+    if (d.stage == Stage::Reading) {
+        if (!wait && d.reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+        d.stage = d.reading.get() ? Stage::Read : Stage::Failed;
+        if (d.stage == Stage::Failed) {
+            Log("%s", d.data->error.c_str());
+            return false;
+        }
     }
-    d.view = std::make_unique<MapView>(*d.data, lang == "polpl");
-    if (!d.view->pins.Load(
-            Env("YHARNAM_MAP_STATE", Env("XDG_DATA_HOME", home + "/.local/share") + "/yharnam-map/pins.json")))
-        Log("markers put aside, the file cannot be read: %s", d.view->pins.error.c_str());
+    const auto t = std::chrono::steady_clock::now();
+    d.stage = Stage::Failed; // until all of it is there
+    const std::string art =
+        Env("YHARNAM_MAP_FONTS", Env("BB_MAP_ART_DIR", Env("HOME", ".") + "/.local/share/bbport/navigation-map/art"));
+    d.view = std::make_unique<MapView>(*d.data, Env("YHARNAM_MAP_LANG", Language()) == "polpl");
+    ReadPins(d);
+    d.view->pins = std::move(d.pins);
     d.view->Bind();
     d.gfx = std::make_unique<Gfx>();
     if (!d.gfx->Init({d.inst.i, d.pd, d.d, q, family, VK_API_VERSION_1_1, Load, &d}, *d.data, *d.view,
@@ -399,12 +429,14 @@ static bool Start(Dev &d, VkQueue q, uint32_t family) { // the first time the ma
     ci.queueFamilyIndex = family;
     if (d.gfx->CreateCommandPool(d.d, &ci, nullptr, &d.pool)) return false;
     d.used = q;
-    Log("loaded in %.0f ms", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+    d.stage = Stage::Ready;
+    Log("started in %.0f ms", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
     return true;
 }
 static bool MakeSwap(Dev &d, VkSwapchainKHR sc, Swap &s) {
     Gfx &g = *d.gfx;
-    if (!g.MakeTarget(s.f, s.cs, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, s.t)) {
+    if (!g.MakeTarget(s.f, s.cs, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, s.t) ||
+        !g.MakeTarget(s.f, s.cs, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, s.over, true)) {
         Log("%s", g.error.c_str());
         return false;
     }
@@ -486,32 +518,72 @@ static void AskGame(MapView &v, const MapData &m, bool opened) {
                      : (v.Polish() ? "Gra odrzuciła podróż" : "The game refused to travel"));
     }
 }
+static bool CanDraw(const Dev &d, VkQueue q, uint32_t &family) {
+    const auto f = queues.find(q);
+    if (f == queues.end() || f->second >= d.fam.size() || !(d.fam[f->second].queueFlags & VK_QUEUE_GRAPHICS_BIT))
+        return false;
+    family = f->second;
+    return true;
+}
+// The image about to be shown, its last drawing by this layer finished.
+static Swap *Target(Dev &d, VkQueue q, const VkPresentInfoKHR &p, uint32_t &n) {
+    if (q != d.used) {
+        Log("the present queue changed");
+        return nullptr;
+    }
+    auto i = d.swaps.find(p.pSwapchains[0]);
+    if (i == d.swaps.end()) return nullptr;
+    Swap &s = i->second;
+    if (s.fb.empty() && !MakeSwap(d, i->first, s)) return nullptr;
+    n = p.pImageIndices[0];
+    if (n >= s.fb.size()) return nullptr;
+    return d.gfx->WaitForFences(d.d, 1, &s.fence[n], VK_TRUE, 1000000000ull) == VK_SUCCESS ? &s : nullptr;
+}
+static bool Submit(Dev &d, VkQueue q, const VkPresentInfoKHR &p, Swap &s, uint32_t n, VkSemaphore *signal) {
+    Gfx &g = *d.gfx;
+    const std::vector<VkPipelineStageFlags> st(p.waitSemaphoreCount, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+    VkSubmitInfo su{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    su.waitSemaphoreCount = p.waitSemaphoreCount;
+    su.pWaitSemaphores = p.pWaitSemaphores;
+    su.pWaitDstStageMask = st.data();
+    su.commandBufferCount = 1;
+    su.pCommandBuffers = &s.cb[n];
+    su.signalSemaphoreCount = 1;
+    su.pSignalSemaphores = &s.done[n];
+    g.ResetFences(d.d, 1, &s.fence[n]);
+    if (const VkResult r = g.QueueSubmit(q, 1, &su, s.fence[n])) {
+        Log("submit: %d", int(r));
+        return false;
+    }
+    *signal = s.done[n];
+    return true;
+}
 static bool Paint(Dev &d, VkQueue q, const VkPresentInfoKHR &p, VkSemaphore *signal, bool opened) {
-    auto fam = queues.find(q);
-    if (fam == queues.end() || fam->second >= d.fam.size() ||
-        !(d.fam[fam->second].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
+    uint32_t family, n;
+    if (!CanDraw(d, q, family)) {
         Log("the present queue cannot draw");
         return false;
     }
-    if (!d.gfx && !Start(d, q, fam->second)) return false;
-    if (q != d.used) {
-        Log("the present queue changed");
-        return false;
-    }
-    auto i = d.swaps.find(p.pSwapchains[0]);
-    if (i == d.swaps.end()) return false;
-    Swap &s = i->second;
+    if (!Start(d, q, family, true)) return false;
     Gfx &g = *d.gfx;
-    if (s.fb.empty() && !MakeSwap(d, i->first, s)) return false;
-    if (!g.Resize(s.e.width, s.e.height)) {
+    if (!d.sheets) {
+        const auto t = std::chrono::steady_clock::now();
+        if (!g.Sheets(*d.data, *d.view)) {
+            Log("%s", g.error.c_str());
+            return false;
+        }
+        d.sheets = true;
+        Log("sheets in %.0f ms",
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+    }
+    Swap *const s = Target(d, q, p, n);
+    if (!s) return false;
+    if (!g.Resize(s->e.width, s->e.height)) {
         Log("%s", g.error.c_str());
         return false;
     }
-    const uint32_t n = p.pImageIndices[0];
-    if (n >= s.fb.size()) return false;
-    if (g.WaitForFences(d.d, 1, &s.fence[n], VK_TRUE, 1000000000ull) != VK_SUCCESS) return false;
     ImGui::SetCurrentContext(g.imgui);
-    const float w = float(s.e.width), h = float(s.e.height);
+    const float w = float(s->e.width), h = float(s->e.height);
     ImGuiIO &io = ImGui::GetIO();
     io.DisplaySize = {w, h};
     const auto now = std::chrono::steady_clock::now();
@@ -526,27 +598,54 @@ static bool Paint(Dev &d, VkQueue q, const VkPresentInfoKHR &p, VkSemaphore *sig
     AskGame(*d.view, *d.data, opened);
     VkCommandBufferBeginInfo be{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     be.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    const VkCommandBuffer c = s.cb[n];
+    const VkCommandBuffer c = s->cb[n];
     if (g.BeginCommandBuffer(c, &be)) return false;
     g.Record(c, *d.view, me);
-    g.Compose(c, s.t, s.fb[n], s.e.width, s.e.height);
+    g.Compose(c, s->t, s->fb[n], s->e.width, s->e.height);
     if (g.EndCommandBuffer(c)) return false;
-    const std::vector<VkPipelineStageFlags> st(p.waitSemaphoreCount, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
-    VkSubmitInfo su{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    su.waitSemaphoreCount = p.waitSemaphoreCount;
-    su.pWaitSemaphores = p.pWaitSemaphores;
-    su.pWaitDstStageMask = st.data();
-    su.commandBufferCount = 1;
-    su.pCommandBuffers = &c;
-    su.signalSemaphoreCount = 1;
-    su.pSignalSemaphores = &s.done[n];
-    g.ResetFences(d.d, 1, &s.fence[n]);
-    if (const VkResult r = g.QueueSubmit(q, 1, &su, s.fence[n])) {
-        Log("submit: %d", int(r));
+    return Submit(d, q, p, *s, n, signal);
+}
+// The compass over the game's picture. False: nothing is drawn and the frame goes on untouched, which is all that
+// happens in menus, cutscenes and loading. Its failure switches off the compass, not the map.
+static bool Strip(Dev &d, VkQueue q, const VkPresentInfoKHR &p, VkSemaphore *signal) {
+    static float shown = 0; // its strength
+    static std::chrono::steady_clock::time_point last, hidden;
+    if (d.compass_off || d.stage == Dev::Stage::Failed) return false;
+    ReadPins(d);
+    if (!(d.view ? d.view->pins : d.pins).compass) return false;
+    uint32_t family, n;
+    // Its start falls into the game's first seconds, before there is a world to show it in.
+    if (!CanDraw(d, q, family) || !Start(d, q, family, false)) return false;
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = std::clamp(std::chrono::duration<float>(now - last).count(), 0.f, .1f);
+    last = now;
+    Look look;
+    if (!GameLook(look)) { // gone at once; back only when it stays so, as between two lines of a talk
+        hidden = now;
+        shown = 0;
         return false;
     }
-    *signal = s.done[n];
-    return true;
+    if (now - hidden < std::chrono::milliseconds(250)) return false;
+    shown = std::min(1.f, shown + dt * 5);
+    const auto fail = [&](const char *why) {
+        d.compass_off = true;
+        Log("the compass is switched off for this run: %s", why);
+        return false;
+    };
+    Swap *const s = Target(d, q, p, n);
+    if (!s) return fail("no image to draw on");
+    Gfx &g = *d.gfx;
+    const uint32_t w = s->e.width, h = s->e.height;
+    const VkCommandBuffer c = s->cb[n];
+    VkCommandBufferBeginInfo be{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    be.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (g.BeginCommandBuffer(c, &be)) return fail("no command buffer");
+    const bool fresh = d.compass.Update(look, *d.data, *d.view, GameFlag,
+                                        std::chrono::duration<double>(now.time_since_epoch()).count());
+    if ((fresh || !g.HasStrip(w, h)) && !g.Record(c, d.compass, *d.view, w, h)) return fail(g.error.c_str());
+    g.ComposeStrip(c, s->over, s->fb[n], w, h, shown);
+    if (g.EndCommandBuffer(c)) return fail("command buffer");
+    return Submit(d, q, p, *s, n, signal) || fail("no submit");
 }
 static VKAPI_ATTR VkResult VKAPI_CALL QueuePresent(VkQueue q, const VkPresentInfoKHR *p) {
     Dev *d = Find(q);
@@ -561,13 +660,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueuePresent(VkQueue q, const VkPresentInf
         is_open = opened;
         BlockSet(opened);
     }
-    if (!is_open || !usable || !p->swapchainCount) return d->present(q, p);
+    if (!usable || !p->swapchainCount) return d->present(q, p);
     VkSemaphore done = VK_NULL_HANDLE;
+    const bool map = is_open;
     bool ok;
     {
         std::lock_guard l(lock);
-        ok = Paint(*d, q, *p, &done, opened);
+        ok = map ? Paint(*d, q, *p, &done, opened) : Strip(*d, q, *p, &done);
     }
+    if (!map && !ok) return d->present(q, p);
     if (!ok) {
         usable = false;
         is_open = false;
@@ -575,7 +676,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueuePresent(VkQueue q, const VkPresentInf
         Log("switched off for this run");
         return d->present(q, p);
     }
-    if (d->view->want_close) {
+    if (map && d->view->want_close) {
         is_open = false;
         BlockSet(false);
     }
@@ -633,6 +734,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice h, const VkAllocationCa
     {
         std::lock_guard l(lock);
         Dev *f = Find(h);
+        if (f->reading.valid()) f->reading.wait();
         for (auto &[k, s] : f->swaps) DropSwap(*f, s);
         if (f->pool) {
             f->gfx->DeviceWaitIdle(h);

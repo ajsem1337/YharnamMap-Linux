@@ -26,5 +26,18 @@ P
 done; rm -f "$T"/*.rgba
 "$R/out/mock-game" "$T" 44 640 360 pad > "$T/log-pad.txt" 2>&1 || bad=1; cat "$T/log-pad.txt"; grep -q 'Validation Error' "$T/log-pad.txt" && bad=1
 "$R/out/mock-game" "$T" 44 640 360 travel > "$T/log-travel.txt" 2>&1 || bad=1; cat "$T/log-travel.txt"; grep -q 'Validation Error' "$T/log-travel.txt" && bad=1
+echo '{"beacons":[{"page":0,"x":-90,"y":90},{"page":0,"x":-30,"y":130}],"markers":[{"page":0,"stamp":3,"x":-75,"y":90}],"points":["BOSS","HUNTER","PERSON","KEY","DOOR","NOTE","INSIGHT","WEAPON","ATTIRE","TOOL","RUNE","GEM","STONE","VIAL","SUPPLY","RITUAL"],"compass":{"points":true}}' > "$T/compass.json"
+for f in 44:3440:1440 50:1920:1080 44:1280:800; do IFS=: read -r fmt w h <<< "$f"
+  YHARNAM_MAP_STATE=$T/compass.json "$R/out/mock-game" "$T" "$fmt" "$w" "$h" compass > "$T/log-compass.txt" 2>&1 || bad=1; echo "compass ${w}x$h"; cat "$T/log-compass.txt"
+  grep -q 'Validation Error\|switched off' "$T/log-compass.txt" && bad=1
+  python3 -I - "$T" "$w" "$h" <<'P' || bad=1
+import sys
+from PIL import Image
+t,w,h=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]); r=[]
+for n in ('north','east'):
+    i=Image.frombytes('RGBA',(w,h),open(f'{t}/compass-{n}.rgba','rb').read(),'raw','BGRA').convert('RGB'); r.append(i.tobytes()); i.save(f'{t}/compass-{n}-{w}.png',compress_level=1)
+assert r[0]!=r[1],'the compass does not turn'
+P
+done; rm -f "$T"/*.rgba
 YHARNAM_MAP_PAD=0 "$R/out/mock-game" "$T" 44 640 360 pad > "$T/log-pad0.txt" 2>&1 || bad=1; grep -E 'ok|FAIL|failed' "$T/log-pad0.txt"
 exit $bad

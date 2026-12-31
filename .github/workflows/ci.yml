@@ -22,7 +22,7 @@ jobs:
         run: |
           bash -n install.sh
           bash -n tests/run.sh
-          make -j2 all out/mock-game out/pad out/state out/floors
+          make -j2 all out/mock-game out/pad out/state out/floors out/compass
       - name: Check release archive
         run: |
           make dist VERSION=ci

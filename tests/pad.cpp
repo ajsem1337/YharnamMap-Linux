@@ -173,7 +173,7 @@ int main() {
         Is(!v.PanelOpen() && !v.want_close, "B: closes the list only");
         r.Hit(PadLB);
         r.Hit(PadUp);
-        Is(v.Row() == 4, "LB menu: up wraps round", v.Row());
+        Is(v.Row() == 9, "LB menu: up wraps round", v.Row());
         r.Hit(PadDown);
         r.Hit(PadDown);
         r.Hit(PadA);

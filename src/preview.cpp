@@ -163,7 +163,8 @@ int main(int argc, char **argv) {
         view.Bind();
         Gfx g;
         if (!g.Init({ctx.inst, pd, dev, queue, fam, VK_API_VERSION_1_1, Load, &ctx}, map, view,
-                    art + "/native-font.ttf", art + "/fallback.ttf", 3))
+                    art + "/native-font.ttf", art + "/fallback.ttf", 3) ||
+            !g.Sheets(map, view))
             return Die(g.error);
         auto setup = [&] {
             ImGui::GetIO().DisplaySize = {float(W), float(H)};

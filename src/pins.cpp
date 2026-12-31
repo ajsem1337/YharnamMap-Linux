@@ -38,6 +38,12 @@ bool Pins::Load(const std::string &path) {
         n.sea = j.value("sea", true);
         n.hide_done = j.value("hide_collected", false);
         n.hide_unlit = j.value("hide_unlit_lamps", false);
+        const Json c = j.value("compass", Json::object());
+        n.compass = c.value("on", n.compass);
+        n.compass_beacons = c.value("beacons", n.compass_beacons);
+        n.compass_markers = c.value("markers", n.compass_markers);
+        n.compass_echoes = c.value("lost_echoes", n.compass_echoes);
+        n.compass_points = c.value("points", n.compass_points);
         n.stamp = std::min(std::max(j.value("stamp", 0), 0), kStamps - 1);
         n.path_ = path;
         *this = std::move(n);
@@ -51,8 +57,20 @@ bool Pins::Load(const std::string &path) {
 }
 bool Pins::Save() {
     if (path_.empty()) return true;
-    const Json j = {{"version", 1}, {"markers", Write(markers)},   {"beacons", Write(beacons)},      {"points", kinds},
-                    {"sea", sea},   {"hide_collected", hide_done}, {"hide_unlit_lamps", hide_unlit}, {"stamp", stamp}};
+    const Json j = {{"version", 1},
+                    {"markers", Write(markers)},
+                    {"beacons", Write(beacons)},
+                    {"points", kinds},
+                    {"sea", sea},
+                    {"hide_collected", hide_done},
+                    {"hide_unlit_lamps", hide_unlit},
+                    {"stamp", stamp},
+                    {"compass",
+                     {{"on", compass},
+                      {"beacons", compass_beacons},
+                      {"markers", compass_markers},
+                      {"lost_echoes", compass_echoes},
+                      {"points", compass_points}}}};
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(path_).parent_path(), ec);
     const std::string tmp = path_ + ".new";
