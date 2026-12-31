@@ -1,42 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "map_view.h"
+#include "ui.h"
 #include <algorithm>
 #include <cmath>
 namespace ym {
-static ImU32 Rgba(int r, int g, int b, float a = 1) { return IM_COL32(r, g, b, int(std::clamp(a, 0.f, 1.f) * 255)); }
-static float Smooth(float a, float b, float x) {
-    x = std::clamp((x - a) / (b - a), 0.f, 1.f);
-    return x * x * (3 - 2 * x);
-}
-struct KindName {
-    const char *id, *pl, *en;
-};
-static const KindName kKinds[] = {{"BOSS", "Bossowie", "Bosses"},
-                                  {"HUNTER", "Tropiciele", "Hunters"},
-                                  {"NIGHTMARE", "Koszmary", "Nightmares"},
-                                  {"PERSON", "Postacie", "People"},
-                                  {"KEY", "Klucze", "Keys"},
-                                  {"BADGE", "Odznaki", "Badges"},
-                                  {"LAMP", "Lampy", "Lamps"},
-                                  {"DOOR", "Drzwi", "Doors"},
-                                  {"NOTE", "Notatki", "Notes"},
-                                  {"INSIGHT", "Wgląd", "Insight"},
-                                  {"WEAPON", "Broń", "Weapons"},
-                                  {"ATTIRE", "Ubiór", "Attire"},
-                                  {"TOOL", "Narzędzia", "Tools"},
-                                  {"RUNE", "Runy", "Runes"},
-                                  {"GEM", "Krwawe klejnoty", "Blood gems"},
-                                  {"STONE", "Kamienie krwi", "Blood stones"},
-                                  {"ECHOES", "Tętnienia krwi", "Blood echoes"},
-                                  {"VIAL", "Fiolki i pociski", "Vials and bullets"},
-                                  {"SUPPLY", "Zapasy", "Supplies"},
-                                  {"RITUAL", "Materiały rytualne", "Ritual materials"}};
-static std::string KindLabel(const std::string &id, bool pl) {
-    for (const auto &k : kKinds)
-        if (id == k.id) return pl ? k.pl : k.en;
-    return id;
-}
-
 void MapView::Locate(const Player &p) {
     Spot s;
     if (p.valid) {
@@ -75,7 +42,11 @@ void MapView::Fit() {
 void MapView::Open(const Player &p) {
     Locate(p);
     want_close = false;
-    dragging_ = menu_ = still_ = false;
+    dragging_ = pressed_ = still_ = nav_ = false;
+    ask_ = Ask::None;
+    busy_.clear();
+    notice_left_ = 0;
+    if (list_ == List::Menu || list_ == List::Lamps) list_ = List::None;
     pad_ = {};
     vx_ = vy_ = vz_ = repeat_ = 0;
     held_ = 0;
@@ -124,62 +95,6 @@ void MapView::Text(ImDrawList *l, ImVec2 p, float px, ImU32 c, const std::string
         }
     l->AddText(font, px, p, c, b, e);
 }
-void MapView::Input() {
-    ImGuiIO &io = ImGui::GetIO();
-    const float k = zoom_ * ui_;
-    const float panel_x = size_.x - 430 * ui_;
-    const bool on_panel = (panel_ || menu_) && io.MousePos.x > panel_x;
-    if (io.MouseWheel != 0 && !on_panel) {
-        const float z0 = goal_zoom_;
-        goal_zoom_ = std::clamp(goal_zoom_ * std::pow(1.22f, io.MouseWheel), MinZoom(), 14.f);
-        // What is under the pointer stays there; while following, the hunter does.
-        if (!follow_ && io.MousePos.x > -1e6f) {
-            const float ox = (io.MousePos.x - size_.x * .5f) / ui_, oy = (io.MousePos.y - size_.y * .5f) / ui_;
-            gx_ += ox * (1 / z0 - 1 / goal_zoom_);
-            gy_ += oy * (1 / z0 - 1 / goal_zoom_);
-        }
-    }
-    if (ImGui::IsMouseClicked(0) && !on_panel) dragging_ = true;
-    if (!ImGui::IsMouseDown(0)) dragging_ = false;
-    if (dragging_ && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
-        follow_ = false;
-        cx_ -= io.MouseDelta.x / k;
-        cy_ -= io.MouseDelta.y / k;
-        gx_ = cx_;
-        gy_ = cy_;
-    }
-    const float step = 900 * io.DeltaTime / zoom_;
-    auto pan = [&](ImGuiKey a, float x, float y) {
-        if (ImGui::IsKeyDown(a)) {
-            follow_ = false;
-            gx_ += x * step;
-            gy_ += y * step;
-        }
-    };
-    pan(ImGuiKey_LeftArrow, -1, 0);
-    pan(ImGuiKey_RightArrow, 1, 0);
-    pan(ImGuiKey_UpArrow, 0, -1);
-    pan(ImGuiKey_DownArrow, 0, 1);
-    auto hit = [](ImGuiKey a) { return ImGui::IsKeyPressed(a, false); };
-    if (hit(ImGuiKey_Escape)) want_close = true;
-    if (hit(ImGuiKey_Space)) Center();
-    if (hit(ImGuiKey_Q)) {
-        auto_level_ = false;
-        level_ = std::max(0, level_ - 1);
-    }
-    if (hit(ImGuiKey_E)) {
-        auto_level_ = false;
-        level_ = std::min(MaxLevel(), level_ + 1);
-    }
-    if (hit(ImGuiKey_Tab)) SetPage((page_ + 1) % int(d_.pages.size()));
-    if (hit(ImGuiKey_F)) Fit();
-    if (hit(ImGuiKey_V)) sea_ = !sea_;
-    if (hit(ImGuiKey_G)) {
-        panel_ = !panel_;
-        menu_ = false;
-        row_ = 0;
-    }
-}
 float MapView::MinZoom() const {
     const Page &p = d_.pages[page_];
     return std::min(1440 / (p.y1 - p.y0), size_.x / ui_ / (p.x1 - p.x0)) * .8f;
@@ -206,96 +121,9 @@ void MapView::Device() {
     } else if (keys)
         by_pad_ = false;
     // With the gamepad the pointer is the middle of the screen and the map moves under it; in a list there is none.
-    pointer_ = !by_pad_          ? io.MousePos
-               : panel_ || menu_ ? ImVec2{-FLT_MAX, -FLT_MAX}
-                                 : ImVec2{size_.x * .5f, size_.y * .5f};
-}
-// The buttons of the original Map of Yharnam: left stick, right stick up/down zoom, d-pad floors, L3 centre,
-// R1 the Nightmare, R3 the dungeons, L1 map menu, R2 points, circle back, View close.
-void MapView::PadInput() {
-    const float dt = ImGui::GetIO().DeltaTime;
-    const auto hit = [&](uint32_t b) { return (pad_.pressed & b) != 0; };
-    const bool list = panel_ || menu_;
-    if (pad_.toggle) {
-        want_close = true;
-        return;
-    }
-    if (hit(PadL3)) {
-        still_ = true;
-        vx_ = vy_ = 0;
-    } // pressing a stick also tilts it: no movement of that
-    if (pad_.lx == 0 && pad_.ly == 0) still_ = false;
-    const bool push = !list && !still_ && (pad_.lx != 0 || pad_.ly != 0);
-    const float mx = Glide(vx_, push ? pad_.lx * 1500 : 0, dt) / zoom_,
-                my = Glide(vy_, push ? pad_.ly * 1500 : 0, dt) / zoom_;
-    if (push || std::hypot(vx_, vy_) > 1) {
-        if (push) follow_ = false;
-        if (!follow_) {
-            cx_ += mx;
-            cy_ += my;
-            gx_ = cx_;
-            gy_ = cy_;
-        }
-    } else
-        vx_ = vy_ = 0;
-    if (const float z = Glide(vz_, pad_.down & PadR3 ? 0 : -pad_.ry * 1.9f, dt); std::fabs(z) > 1e-6f) {
-        const float f = std::exp(z), lo = MinZoom();
-        zoom_ = std::clamp(zoom_ * f, std::min(lo, zoom_), 14.f);
-        goal_zoom_ = std::clamp(goal_zoom_ * f, lo, 14.f);
-    }
-    if (hit(PadRT) && !list) {
-        panel_ = true;
-        row_ = 0;
-        return;
-    }
-    if (hit(PadLB) && !menu_) {
-        menu_ = true;
-        panel_ = false;
-        row_ = 0;
-        return;
-    }
-    if (hit(PadRB) && menu_) {
-        menu_ = false;
-        panel_ = true;
-        row_ = 0;
-        return;
-    }
-    if (list) { // up and down go on while held
-        const int n = Rows(), dir = (pad_.down & PadDown) || pad_.ly > .45f  ? 1
-                                    : (pad_.down & PadUp) || pad_.ly < -.45f ? -1
-                                                                             : 0;
-        int go = hit(PadDown) ? 1 : hit(PadUp) ? -1 : 0;
-        if (dir != held_) {
-            held_ = dir;
-            repeat_ = .38f;
-            if (!go) go = dir;
-        } else if (dir && (repeat_ -= dt) <= 0) {
-            repeat_ += .085f;
-            go = dir;
-        }
-        if (go) row_ = (row_ + go + n) % n;
-        if (hit(PadLT)) row_ = std::max(0, row_ - 5);
-        if (hit(PadRT)) row_ = std::min(n - 1, row_ + 5);
-        if (hit(PadB)) {
-            panel_ = menu_ = false;
-            held_ = 0;
-        } else if (hit(PadA))
-            Choose(row_);
-        return;
-    }
-    held_ = 0;
-    if (hit(PadB)) want_close = true;
-    if (hit(PadL3)) Center();
-    if (hit(PadUp)) {
-        auto_level_ = false;
-        level_ = std::max(0, level_ - 1);
-    }
-    if (hit(PadDown)) {
-        auto_level_ = false;
-        level_ = std::min(MaxLevel(), level_ + 1);
-    }
-    if (hit(PadRB)) SetPage(page_ == 1 ? 0 : 1);
-    if (hit(PadR3)) SetPage(page_ == 2 ? 0 : 2);
+    pointer_ = !by_pad_              ? io.MousePos
+               : list_ != List::None ? ImVec2{-FLT_MAX, -FLT_MAX}
+                                     : ImVec2{size_.x * .5f, size_.y * .5f};
 }
 void MapView::Draw(const Player &player) {
     ImGuiIO &io = ImGui::GetIO();
@@ -304,8 +132,10 @@ void MapView::Draw(const Player &player) {
     tips_.clear();
     Locate(player);
     Device();
-    Input();
-    PadInput();
+    if (busy_.empty()) {
+        Input();
+        PadInput();
+    }
     pad_ = {};
     if (follow_ && me_.on) {
         if (page_ != me_.page) {
@@ -332,11 +162,14 @@ void MapView::Draw(const Player &player) {
     Sheet(l);
     Signs(l);
     Names(l);
+    PinsOn(l);
     Hunter(l);
     Frame(l);
-    if (panel_ || menu_) Panel(l);
-    Hints(l);
+    if (list_ != List::None) Panel(l);
+    if (busy_.empty()) Hints(l);
     Tip(l);
+    if (ask_ != Ask::None) Question(l);
+    Banner(l);
 }
 void MapView::Sheet(ImDrawList *l) {
     if (const Sprite *t = d_.Find("TABLE")) {
@@ -349,7 +182,7 @@ void MapView::Sheet(ImDrawList *l) {
         const float g = i * 7 * ui_;
         l->AddRectFilled({a.x - g, a.y - g + 6 * ui_}, {b.x + g, b.y + g + 6 * ui_}, Rgba(0, 0, 0, .09f), g);
     }
-    l->AddImage(textures[sea_ ? p.sea : p.paper], a, b);
+    l->AddImage(textures[pins.sea ? p.sea : p.paper], a, b);
     if (level_ > 0) { // a lower floor: the rest steps back
         l->AddRectFilled({std::max(a.x, 0.f), std::max(a.y, 0.f)}, {std::min(b.x, size_.x), std::min(b.y, size_.y)},
                          Rgba(7, 10, 14, .5f));
@@ -397,22 +230,77 @@ void MapView::Signs(ImDrawList *l) {
         else
             put("WAY", c, 46 * ui_, Smooth(.7f, 1.2f, zoom_), s.name);
     }
-    for (const Mark &m : d_.marks) {
-        if (!shown_.count(m.kind) || d_.groups[m.group].page != page_) continue;
+    for (size_t i = 0; i < d_.marks.size(); ++i) {
+        const ym::Mark &m = d_.marks[i];
+        const MarkState &st = progress.Mark(i);
+        if (!shown_.count(m.kind) || d_.groups[m.group].page != page_ || !st.here || (st.done && pins.hide_done))
+            continue;
         const ImVec2 c = At(m.x, m.y);
         if (!Visible(c, 40)) continue;
         const int f = d_.FloorAt(m.group, m.x, m.y, m.h);
         const int lv = f < 0 ? 0 : d_.below[f].rank;
-        put(("PT_" + d_.kinds[m.kind]).c_str(), c, (26 + 14 * Smooth(1.2f, 4, zoom_)) * ui_, lv == level_ ? 1 : .38f,
-            m.text.empty() ? KindLabel(d_.kinds[m.kind], pl_) : m.text);
+        const float h = (26 + 14 * Smooth(1.2f, 4, zoom_)) * ui_, alpha = lv == level_ ? 1 : .38f;
+        const std::string what = m.text.empty() ? KindLabel(d_.kinds[m.kind], pl_) : m.text, how = Status(i);
+        put(("PT_" + d_.kinds[m.kind]).c_str(), c, h,
+            alpha * (st.done    ? .42f
+                     : st.later ? .62f
+                                : 1),
+            how.empty() ? what : what + "\n" + how);
+        if (st.done) { // a tick on it
+            const ImVec2 t[3] = {
+                {c.x - h * .02f, c.y + h * .22f}, {c.x + h * .16f, c.y + h * .40f}, {c.x + h * .48f, c.y - h * .06f}};
+            l->AddPolyline(t, 3, Rgba(8, 10, 12, alpha * .9f), 0, h * .20f);
+            l->AddPolyline(t, 3, Rgba(178, 214, 128, alpha), 0, h * .10f);
+        }
     }
-    for (const Lamp &q : d_.lamps) {
-        if (d_.groups[q.group].page != page_) continue;
+    for (size_t i = 0; i < d_.lamps.size(); ++i) {
+        const Lamp &q = d_.lamps[i];
+        const bool unlit = progress.Lamp(i) == 0;
+        if (d_.groups[q.group].page != page_ || (unlit && pins.hide_unlit)) continue;
         const ImVec2 c = At(q.x, q.y);
-        const float h = (38 + 16 * Smooth(1.2f, 4.5f, zoom_)) * ui_;
-        put("LAMP", c, h, 1, q.name);
-        const float a = Smooth(4.6f, 5.6f, zoom_);
-        if (a > 0 && Visible(c, 300)) Text(l, {c.x, c.y + h * .56f}, 23 * ui_, Rgba(206, 218, 232, a), q.name, .5f, 0);
+        const float h = (38 + 16 * Smooth(1.2f, 4.5f, zoom_)) * ui_, a = Smooth(4.6f, 5.6f, zoom_);
+        put("LAMP", c, h, unlit ? .4f : 1, unlit ? q.name + (pl_ ? "\nNieodkryta" : "\nNot lit yet") : q.name);
+        if (a > 0 && Visible(c, 300))
+            Text(l, {c.x, c.y + h * .56f}, 23 * ui_, Rgba(206, 218, 232, unlit ? a * .5f : a), q.name, .5f, 0);
+    }
+}
+// Off the screen: the place at its edge, and the way there.
+ImVec2 MapView::AtEdge(ImVec2 c, float m, float &dx, float &dy) const {
+    const float vx = c.x - size_.x * .5f, vy = c.y - size_.y * .5f, n = std::max(1.f, std::hypot(vx, vy));
+    const float k = std::min((size_.x * .5f - m) / std::max(1.f, std::fabs(vx)),
+                             (size_.y * .5f - m) / std::max(1.f, std::fabs(vy)));
+    dx = vx / n;
+    dy = vy / n;
+    return {size_.x * .5f + vx * k, size_.y * .5f + vy * k};
+}
+void MapView::PinsOn(ImDrawList *l) {
+    const Target over = Under(kBeacon | kMarker);
+    for (int i = 0; i < int(pins.markers.size()); ++i) {
+        const Pin &p = pins.markers[i];
+        const ImVec2 c = At(p.x, p.y);
+        if (p.page != page_ || !Visible(c, 60)) continue;
+        const bool on = over.kind == kMarker && over.i == i;
+        Icon(l, ("SEAL_" + std::to_string(p.stamp)).c_str(), c, (on ? 58 : 50) * ui_,
+             Rgba(255, 255, 255, p.level == level_ ? 1 : .55f));
+    }
+    for (int i = 0; i < int(pins.beacons.size()); ++i) {
+        const Pin &p = pins.beacons[i];
+        if (p.page != page_) continue;
+        ImVec2 c = At(p.x, p.y);
+        const float m = 64 * ui_;
+        if (Visible(c, -m * .5f)) {
+            const float h = (over.kind == kBeacon && over.i == i ? 170 : 150) * ui_; // its foot stands on the place
+            Icon(l, "BEACON", {c.x, c.y - h * .39f}, h);
+            continue;
+        }
+        float dx, dy;
+        c = AtEdge(c, m, dx, dy);
+        const float r = 13 * ui_;
+        l->AddCircleFilled(c, r * 1.5f, Rgba(10, 14, 24, .75f), 24);
+        l->AddCircle(c, r * 1.5f, Rgba(150, 178, 240, .9f), 24, 2 * ui_);
+        l->AddTriangleFilled(
+            {c.x + dx * r, c.y + dy * r}, {c.x - dx * r * .7f - dy * r * .8f, c.y - dy * r * .7f + dx * r * .8f},
+            {c.x - dx * r * .7f + dy * r * .8f, c.y - dy * r * .7f - dx * r * .8f}, Rgba(198, 214, 255));
     }
 }
 void MapView::Names(ImDrawList *l) {
@@ -441,15 +329,7 @@ void MapView::Hunter(ImDrawList *l) {
     const float m = 60 * ui_;
     const bool out = !Visible(c, -m);
     float dx = me_.dx, dy = me_.dy;
-    if (out) { // off the screen: at its edge, pointing to the hunter
-        const float vx = c.x - size_.x * .5f, vy = c.y - size_.y * .5f,
-                    k = std::min((size_.x * .5f - m) / std::max(1.f, std::fabs(vx)),
-                                 (size_.y * .5f - m) / std::max(1.f, std::fabs(vy)));
-        c = {size_.x * .5f + vx * k, size_.y * .5f + vy * k};
-        const float n = std::hypot(vx, vy);
-        dx = vx / n;
-        dy = vy / n;
-    }
+    if (out) c = AtEdge(c, m, dx, dy); // pointing to the hunter
     const float h = 84 * ui_, w = h * s->w / s->h;
     const float pulse = .5f + .5f * std::sin(float(ImGui::GetTime()) * 2.6f);
     for (int i = 5; i >= 1; --i) l->AddCircleFilled(c, (15 + i * 7 + pulse * 4) * ui_, Rgba(196, 22, 24, .055f), 48);
@@ -489,209 +369,10 @@ void MapView::Frame(ImDrawList *l) {
     }
     Text(l, {hx + 40 * ui_, hy + 12 * ui_}, tp, Rgba(240, 233, 212), title);
     Text(l, {hx + 42 * ui_, hy + 78 * ui_}, 26 * ui_, Rgba(172, 184, 192), sub);
-    Icon(l, "ROSE", {size_.x - (panel_ || menu_ ? 560 : 128) * ui_, size_.y - 200 * ui_}, 210 * ui_,
-         Rgba(255, 255, 255, .92f));
-}
-// One gamepad button as on an Xbox controller, on the original's blank disc and key. Returns its width.
-float MapView::Glyph(ImDrawList *l, uint32_t b, float x, float y, float h, bool draw) const {
-    const auto disc = [&](const char *n) {
-        if (draw) Icon(l, n, {x + h / 2, y}, h);
-        return h;
-    };
-    const auto letter = [&](const char *t, ImU32 c, float s = .62f) {
-        if (draw) Text(l, {x + h / 2, y}, h * s, c, t, .5f, .5f, 0);
-    };
-    const auto stick = [&](const char *t, ImU32 c) {
-        disc("PAD");
-        if (draw) l->AddCircle({x + h / 2, y}, h * .30f, Rgba(232, 226, 208, .75f), 24, std::max(1.f, h * .045f));
-        letter(t, c, .42f);
-    };
-    const ImU32 pale = Rgba(236, 231, 214);
-    switch (b) {
-    case PadA:
-        disc("PAD");
-        letter("A", Rgba(118, 200, 92));
-        return h;
-    case PadB:
-        disc("PAD");
-        letter("B", Rgba(232, 86, 78));
-        return h;
-    case PadX:
-        disc("PAD");
-        letter("X", Rgba(96, 150, 232));
-        return h;
-    case PadY:
-        disc("PAD");
-        letter("Y", Rgba(238, 196, 70));
-        return h;
-    case PadUp: return disc("PAD_UP");
-    case PadDown: return disc("PAD_DOWN");
-    case PadL3:
-    case PadR3: {
-        stick(b == PadL3 ? "L" : "R", pale);
-        if (draw) {
-            const float t = y - h * .55f, r = h * .13f;
-            l->AddTriangleFilled({x + h / 2 - r, t - r * .6f}, {x + h / 2 + r, t - r * .6f}, {x + h / 2, t + r * .8f},
-                                 pale);
-        }
-        return h;
-    } // pressed: an arrow onto it
-    case PadLeft: stick("L", pale); return h;
-    case PadRight: stick("R", pale); return h; // here: the sticks themselves
-    default: break;
-    }
-    const char *t = b == PadLB ? "LB" : b == PadRB ? "RB" : b == PadLT ? "LT" : "RT";
-    const bool trigger = b == PadLT || b == PadRT;
-    const float w = h * 1.34f, k = h * (trigger ? .44f : .36f);
-    if (draw) {
-        const ImVec2 a{x, y - k}, c{x + w, y + k};
-        const float r = h * (trigger ? .36f : .24f);
-        const ImDrawFlags f = trigger      ? ImDrawFlags_RoundCornersTop
-                              : b == PadLB ? ImDrawFlags_RoundCornersTopLeft | ImDrawFlags_RoundCornersBottomRight
-                                           : ImDrawFlags_RoundCornersTopRight | ImDrawFlags_RoundCornersBottomLeft;
-        l->AddRectFilled({a.x, a.y + 2 * ui_}, {c.x, c.y + 2 * ui_}, Rgba(0, 0, 0, .5f), r, f);
-        l->AddRectFilled(a, c, Rgba(26, 27, 29), r, f);
-        l->AddRect(a, c, Rgba(150, 146, 132, .95f), r, f, std::max(1.f, h * .05f));
-        Text(l, {x + w / 2, y}, h * .5f, pale, t, .5f, .5f, 0);
-    }
-    return w;
-}
-void MapView::Hints(ImDrawList *l) {
-    struct Hint {
-        const char *key;
-        uint32_t b1, b2;
-        const char *text;
-    };
-    std::vector<Hint> v;
-    const auto t = [&](const char *pl, const char *en) { return pl_ ? pl : en; };
-    if (!by_pad_)
-        v = {{"Esc", 0, 0, t("Zamknij", "Close")},
-             {pl_ ? "Spacja" : "Space", 0, 0, t("Do tropiciela", "To the hunter")},
-             {"Q / E", 0, 0, t("Piętro", "Floor")},
-             {"Tab", 0, 0, t("Arkusz", "Sheet")},
-             {"F", 0, 0, t("Cały arkusz", "Whole sheet")},
-             {"G", 0, 0, t("Punkty", "Points")},
-             {"V", 0, 0, t("Morze", "Sea")}};
-    else if (panel_ || menu_) {
-        v = {{nullptr, PadB, 0, t("Wstecz", "Back")},
-             {nullptr, PadA, 0, t("Wybierz", "Select")},
-             {nullptr, PadUp, PadDown, t("Lista", "List")}};
-        if (panel_) {
-            v.push_back({nullptr, PadLT, PadRT, t("Szybciej", "Faster")});
-            v.push_back({nullptr, PadLB, 0, t("Menu mapy", "Map menu")});
-        } else
-            v.push_back({nullptr, PadRB, 0, t("Punkty", "Points")});
-    } else
-        v = {{nullptr, PadB, 0, t("Zamknij", "Close")},
-             {nullptr, PadLeft, 0, t("Przesuń", "Move")},
-             {nullptr, PadRight, 0, t("Zbliżenie", "Zoom")},
-             {nullptr, PadL3, 0, t("Do tropiciela", "To the hunter")},
-             {nullptr, PadUp, PadDown, t("Piętro", "Floor")},
-             {nullptr, PadRB, 0, page_ == 1 ? "Yharnam" : t("Koszmar", "Nightmare")},
-             {nullptr, PadR3, 0, page_ == 2 ? t("Powierzchnia", "Surface") : t("Lochy", "Dungeons")},
-             {nullptr, PadRT, 0, t("Punkty", "Points")},
-             {nullptr, PadLB, 0, t("Menu mapy", "Map menu")}};
-    const Sprite *key = d_.Find("KEY");
-    const float room = size_.x - ((panel_ || menu_ ? 430 : 0) + 92) * ui_;
-    float s = ui_;
-    for (int pass = 0; pass < 2; ++pass) { // measured first: on a narrow screen the row shrinks to fit
-        const float ts = 24 * s, gh = 48 * s, y = size_.y - 50 * ui_;
-        float x = 46 * ui_;
-        for (const Hint &h : v) {
-            float w;
-            if (h.key) {
-                w = std::max(38 * s, Measure(ts, h.key).x + 22 * s);
-                if (pass && key) Image(l, *key, {x, y - 19 * s}, {x + w, y + 19 * s});
-                if (pass) Text(l, {x + w / 2, y}, ts * .92f, Rgba(232, 226, 208), h.key, .5f, .5f, 0);
-            } else {
-                w = Glyph(l, h.b1, x, y, gh, pass);
-                if (h.b2) w += 3 * s + Glyph(l, h.b2, x + w + 3 * s, y, gh, pass);
-            }
-            x += w + (h.key ? 12 : 9) * s;
-            if (pass) Text(l, {x, y}, ts, Rgba(200, 204, 204), h.text, 0, .5f, .8f);
-            x += Measure(ts, h.text).x + (h.key ? 34 : 28) * s;
-        }
-        if (!pass && x - 46 * ui_ > room) s *= room / (x - 46 * ui_);
-    }
-}
-int MapView::Rows() const { return menu_ ? 2 : int(d_.kinds.size()) + 1; }
-void MapView::Choose(int row) {
-    if (menu_) {
-        if (row == 0) {
-            Fit();
-            menu_ = false;
-        } else
-            sea_ = !sea_;
-        return;
-    }
-    if (row == 0) {
-        if (shown_.size() == d_.kinds.size())
-            shown_.clear();
-        else
-            for (size_t q = 0; q < d_.kinds.size(); ++q) shown_.insert(int(q));
-    } else if (const int k = row - 1; !shown_.erase(k))
-        shown_.insert(k);
-}
-void MapView::Panel(ImDrawList *l) {
-    const float w = 430 * ui_, x0 = size_.x - w;
-    const ImVec2 mouse = by_pad_ ? ImVec2{-FLT_MAX, -FLT_MAX} : ImGui::GetIO().MousePos;
-    if (const Sprite *s = d_.Find("PLATE")) {
-        const float t = 512 * ui_;
-        l->AddImage(textures[s->tex], {x0, 0}, size_, {0, 0}, {w / t, size_.y / t}, Rgba(255, 255, 255, .96f));
-    }
-    l->AddLine({x0, 0}, {x0, size_.y}, Rgba(150, 140, 112, .7f), 2 * ui_);
-    Text(l, {x0 + w / 2, 46 * ui_}, 36 * ui_, Rgba(240, 233, 212),
-         menu_ ? (pl_ ? "Menu mapy" : "Map menu")
-         : pl_ ? "Punkty na mapie"
-               : "Points of interest",
-         .5f, .5f);
-    if (const Sprite *s = d_.Find("FILIGREE")) {
-        const float fw = w * .86f, fh = fw * s->h / s->w;
-        Image(l, *s, {x0 + (w - fw) / 2, 74 * ui_}, {x0 + (w + fw) / 2, 74 * ui_ + fh});
-    }
-    const float row = std::min(58 * ui_, (size_.y - 170 * ui_) / float(d_.kinds.size() + 1));
-    float y = 132 * ui_;
-    int chosen = -1;
-    for (int i = 0; i < Rows(); ++i, y += row) {
-        const bool over = mouse.x > x0 && mouse.y >= y - row / 2 && mouse.y < y + row / 2, here = by_pad_ && i == row_;
-        if (over || here)
-            l->AddRectFilled({x0 + 8 * ui_, y - row / 2}, {size_.x - 8 * ui_, y + row / 2},
-                             Rgba(150, 160, 170, here ? .2f : .13f), 4 * ui_);
-        if (here)
-            l->AddRect({x0 + 8 * ui_, y - row / 2}, {size_.x - 8 * ui_, y + row / 2}, Rgba(206, 190, 142, .85f),
-                       4 * ui_, 0, 1.6f * ui_);
-        if (over && ImGui::IsMouseClicked(0)) chosen = i;
-        if (menu_) {
-            Text(l, {x0 + 40 * ui_, y}, 25 * ui_, Rgba(232, 226, 208),
-                 i == 0 ? (pl_ ? "Cały arkusz" : "Whole sheet")
-                 : pl_  ? "Morze"
-                        : "Sea",
-                 0, .5f, .7f);
-            if (i == 1)
-                Text(l, {size_.x - 34 * ui_, y}, 22 * ui_, Rgba(172, 184, 192),
-                     sea_  ? (pl_ ? "tak" : "on")
-                     : pl_ ? "nie"
-                           : "off",
-                     1, .5f, .7f);
-            continue;
-        }
-        const bool all = i == 0;
-        const int k = i - 1;
-        int n = 0;
-        if (!all)
-            for (const Mark &m : d_.marks)
-                n += m.kind == k && d_.groups[m.group].page == page_; // the first row: all of them
-        const bool on = all ? shown_.size() == d_.kinds.size() : shown_.count(k) > 0;
-        const float a = on ? 1 : .45f;
-        if (!all) Icon(l, ("PT_" + d_.kinds[k]).c_str(), {x0 + 52 * ui_, y}, row * .82f, Rgba(255, 255, 255, a));
-        Text(l, {x0 + 92 * ui_, y}, 25 * ui_, Rgba(232, 226, 208, on ? 1 : .6f),
-             all ? (pl_ ? "Wszystkie" : "All") : KindLabel(d_.kinds[k], pl_), 0, .5f, .7f);
-        if (!all) Text(l, {size_.x - 34 * ui_, y}, 22 * ui_, Rgba(172, 184, 192, a), std::to_string(n), 1, .5f, .7f);
-    }
-    if (chosen >= 0) Choose(chosen);
+    Icon(l, "ROSE", {size_.x - PanelWidth() - 128 * ui_, size_.y - 200 * ui_}, 210 * ui_, Rgba(255, 255, 255, .92f));
 }
 void MapView::Tip(ImDrawList *l) {
-    if (!tips_.empty()) {
+    if (!tips_.empty() && ask_ == Ask::None) {
         const auto &[p, t] = tips_.back();
         const float px = 26 * ui_;
         const ImVec2 m = Measure(px, t);

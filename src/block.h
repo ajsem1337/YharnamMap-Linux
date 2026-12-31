@@ -23,4 +23,8 @@ struct PadNow {
     float axes[6];
 };
 std::vector<PadNow> BlockPads();
+// While the map is open the game can still be given one button, held until None: its menu button or its "back",
+// on whichever of gamepad and keyboard bbport reads, wherever the player's own bindings put it.
+enum class Press { None, Menu, Back };
+void BlockPress(Press p);
 } // namespace ym

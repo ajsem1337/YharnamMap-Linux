@@ -173,11 +173,14 @@ int main() {
         Is(!v.PanelOpen() && !v.want_close, "B: closes the list only");
         r.Hit(PadLB);
         r.Hit(PadUp);
+        Is(v.Row() == 4, "LB menu: up wraps round", v.Row());
+        r.Hit(PadDown);
+        r.Hit(PadDown);
         r.Hit(PadA);
-        Is(!v.Sea(), "LB menu, up wraps round, A: sea off");
+        Is(!v.Sea(), "A: sea off");
         r.Hit(PadB);
         const float x = v.CenterX();
-        v.SetPanel(true);
+        v.SetList(List::Points);
         f = {};
         f.lx = 1;
         for (int i = 0; i < 20; ++i) r.Frame(f, .016f);
@@ -207,6 +210,131 @@ int main() {
         v.want_close = false;
         r.Hit(PadB);
         Is(v.want_close, "B closes");
+    }
+    // lamps, travel, beacons, markers
+    {
+        Rig r(d);
+        auto &v = r.v;
+        r.Hit(PadY);
+        Is(v.Listing() == List::Lamps, "Y: the lamps, also when none can be told");
+        r.Hit(PadA);
+        Is(v.Asking() == Ask::None && v.want_travel < 0, "nothing to choose in an empty list");
+        r.Hit(PadB);
+        size_t lit = 0;
+        for (const Lamp &l : d.lamps) lit += l.flag % 20 == 0;
+        v.progress.Lamps([&](uint32_t f) { return int(f % 20 == 0 || f == 9401 || f % 1000 >= 700); });
+        lit = 0;
+        for (size_t i = 0; i < d.lamps.size(); ++i) lit += v.progress.Lamp(i) == 1;
+        r.Hit(PadY);
+        const float x = v.CenterX(), y = v.CenterY();
+        r.Hit(PadDown);
+        for (int i = 0; i < 60; ++i) r.Frame({}, .016f);
+        Is(lit > 5 && (v.CenterX() != x || v.CenterY() != y), "the map goes to the lamp chosen in the list",
+           double(lit));
+        r.Hit(PadA);
+        Is(v.Asking() == Ask::Travel, "A: asks");
+        r.Hit(PadA);
+        Is(v.want_travel < 0 && v.Asking() == Ask::None, "no travel while the game does not offer it");
+        r.Hit(PadA);
+        v.travel = TravelState::Boss;
+        r.Hit(PadA);
+        Is(v.want_travel < 0, "nor in a boss fight");
+        v.travel = TravelState::Ready;
+        r.Hit(PadA);
+        r.Hit(PadB);
+        Is(v.want_travel < 0 && v.Asking() == Ask::None && v.PanelOpen(), "B: no travel, back to the list");
+        const int row = v.Row();
+        r.Hit(PadA);
+        r.Hit(PadA);
+        int n = -1, want = -1;
+        for (size_t i = 0; i < d.lamps.size(); ++i)
+            if (v.progress.Lamp(i) == 1 && ++n == row) want = int(i);
+        Is(v.want_travel == want && want >= 0, "A, A: travel to the lamp of that row", v.want_travel, want);
+        v.want_travel = -1;
+        v.Busy("...");
+        r.Hit(PadB);
+        r.Hit(PadA);
+        Is(!v.want_close && v.pins.beacons.empty(), "no input during the travel");
+        v.Busy("");
+        const Lamp &q = d.lamps[want];
+        v.SetPage(d.groups[q.group].page);
+        v.SetZoom(4);
+        v.SetCenter(q.x, q.y);
+        r.Hit(PadA);
+        Is(v.Asking() == Ask::Travel, "A on a lit lamp of the map: asks");
+        r.Hit(PadB);
+        for (int i = 0; i < 6; ++i) {
+            v.SetCenter(q.x + 60 + i * 30, q.y);
+            r.Hit(PadA);
+        }
+        Is(v.pins.beacons.size() == 5, "A elsewhere: beacons, five at most", double(v.pins.beacons.size()));
+        v.SetCenter(q.x + 60, q.y);
+        r.Hit(PadA);
+        Is(v.pins.beacons.size() == 4, "A on a beacon takes it away", double(v.pins.beacons.size()));
+        r.Hit(PadX);
+        Is(v.Asking() == Ask::Stamp, "X: choose a seal");
+        r.Hit(PadLeft);
+        r.Hit(PadA);
+        Is(v.pins.markers.size() == 1 && v.pins.markers[0].stamp == 9 &&
+               std::fabs(v.pins.markers[0].x - q.x - 60) < .01f,
+           "left wraps round, A places it there", v.pins.markers.empty() ? 0 : v.pins.markers[0].x, q.x + 60);
+        r.Hit(PadX);
+        Is(v.pins.markers.empty(), "X on a marker takes it away");
+        PadFrame f;
+        f.pressed = PadX;
+        r.Frame(f, .016f);
+        f = {};
+        f.lx = 1;
+        const float cx = v.CenterX();
+        for (int i = 0; i < 20; ++i) r.Frame(f, .016f);
+        Is(v.CenterX() == cx && v.pins.stamp == 0, "the stick chooses once, the map rests", v.pins.stamp);
+        r.Hit(PadB);
+        Is(v.pins.markers.empty() && !v.want_close, "B: no marker, the map stays");
+        // the mouse: a click acts, a drag moves
+        io.AddMousePosEvent(1720, 720);
+        for (int i = 0; i < 6; ++i) {
+            io.AddMousePosEvent(1700.f + i * 4, 720);
+            r.Frame({}, .016f);
+        }
+        const auto button = [&](int b, bool on) {
+            io.AddMouseButtonEvent(b, on);
+            r.Frame({}, .016f);
+        };
+        v.SetCenter(q.x + 900, q.y);
+        const size_t had = v.pins.beacons.size();
+        button(0, true);
+        for (int i = 0; i < 6; ++i) {
+            io.AddMousePosEvent(1720.f + i * 20, 720);
+            r.Frame({}, .016f);
+        }
+        button(0, false);
+        Is(v.pins.beacons.size() == had && v.CenterX() < q.x + 899, "a drag moves the map and places nothing");
+        button(0, true);
+        button(0, false);
+        Is(v.pins.beacons.size() == had + 1, "a click places a beacon");
+        button(1, true);
+        button(1, false);
+        Is(v.Asking() == Ask::Stamp, "a right click: a marker");
+        const auto key = [&](ImGuiKey k) {
+            io.AddKeyEvent(k, true);
+            r.Frame({}, .016f);
+            io.AddKeyEvent(k, false);
+            r.Frame({}, .016f);
+        };
+        key(ImGuiKey_RightArrow);
+        key(ImGuiKey_Enter);
+        Is(v.pins.markers.size() == 1 && v.pins.markers[0].stamp == 1, "arrow and Enter choose it", v.pins.stamp);
+        key(ImGuiKey_L);
+        key(ImGuiKey_Escape);
+        Is(!v.PanelOpen() && !v.want_close, "Esc: closes the list first");
+        r.Hit(PadLB);
+        r.Hit(PadUp);
+        r.Hit(PadA);
+        r.Hit(PadB);
+        Is(!v.pins.beacons.empty(), "remove all: B keeps them");
+        r.Hit(PadA);
+        r.Hit(PadA);
+        Is(v.pins.beacons.empty() && v.pins.markers.empty(), "remove all: A, A removes them");
     }
     std::printf("%d failed\n", bad);
     return bad != 0;

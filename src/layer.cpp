@@ -4,6 +4,7 @@
 // Any failure switches the map off and leaves the game's presents as they are.
 #include "gfx.h"
 #include "block.h"
+#include "game.h"
 #include <vulkan/vk_layer.h>
 #include <SDL3/SDL.h>
 #include <atomic>
@@ -16,6 +17,7 @@
 #include <map>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 using namespace ym;
 #define EXPORT extern "C" __attribute__((visibility("default")))
 static void Log(const char *f, ...) { // stderr (the launcher's journal) and YHARNAM_MAP_LOG
@@ -142,6 +144,8 @@ static ImGuiKey Key(SDL_Scancode s) {
     if (s >= SDL_SCANCODE_A && s <= SDL_SCANCODE_Z) return ImGuiKey(ImGuiKey_A + (s - SDL_SCANCODE_A));
     switch (s) {
     case SDL_SCANCODE_ESCAPE: return ImGuiKey_Escape;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER: return ImGuiKey_Enter;
     case SDL_SCANCODE_SPACE: return ImGuiKey_Space;
     case SDL_SCANCODE_TAB: return ImGuiKey_Tab;
     case SDL_SCANCODE_LEFT: return ImGuiKey_LeftArrow;
@@ -327,11 +331,23 @@ static void DropSwap(Dev &d, Swap &s) {
     s.done.clear();
     s.cb.clear();
 }
+// The names' language as the map's files call it, from the system's.
+static const char *Language() {
+    const std::string l = Env("LC_ALL", Env("LC_MESSAGES", Env("LANG", "")));
+    static const char *known[][2] = {{"pt_BR", "porbr"}, {"zh_TW", "zhotw"}, {"zh", "zhocn"}, {"pl", "polpl"},
+                                     {"de", "deude"},    {"fr", "frafr"},    {"it", "itait"}, {"es_ES", "spaes"},
+                                     {"es", "spaar"},    {"pt", "porpt"},    {"ru", "rusru"}, {"ja", "jpnjp"},
+                                     {"ko", "korkr"},    {"nl", "nldnl"},    {"da", "dandk"}, {"sv", "swese"},
+                                     {"nb", "norno"},    {"fi", "finfi"},    {"tr", "turtr"}, {"en_GB", "enggb"}};
+    for (const auto &k : known)
+        if (l.starts_with(k[0])) return k[1];
+    return "engus";
+}
 static bool Start(Dev &d, VkQueue q, uint32_t family) { // the first time the map is opened
     const std::string home = Env("HOME", "."), dir = Env("YHARNAM_MAP_DATA", ""),
                       art = Env("YHARNAM_MAP_FONTS",
                                 Env("BB_MAP_ART_DIR", home + "/.local/share/bbport/navigation-map/art")),
-                      lang = Env("YHARNAM_MAP_LANG", "polpl");
+                      lang = Env("YHARNAM_MAP_LANG", Language());
     const auto t = std::chrono::steady_clock::now();
     d.data = std::make_unique<MapData>();
     if (!d.data->Load(dir, lang)) {
@@ -339,6 +355,10 @@ static bool Start(Dev &d, VkQueue q, uint32_t family) { // the first time the ma
         return false;
     }
     d.view = std::make_unique<MapView>(*d.data, lang == "polpl");
+    if (!d.view->pins.Load(
+            Env("YHARNAM_MAP_STATE", Env("XDG_DATA_HOME", home + "/.local/share") + "/yharnam-map/pins.json")))
+        Log("markers put aside, the file cannot be read: %s", d.view->pins.error.c_str());
+    d.view->Bind();
     d.gfx = std::make_unique<Gfx>();
     if (!d.gfx->Init({d.inst.i, d.pd, d.d, q, family, VK_API_VERSION_1_1, Load, &d}, *d.data, *d.view,
                      art + "/native-font.ttf", art + "/fallback.ttf", 8)) {
@@ -399,6 +419,44 @@ static bool MakeSwap(Dev &d, VkSwapchainKHR sc, Swap &s) {
     }
     return true;
 }
+// What the save says, and travel. Marks are read some at a time: about a quarter of a second for all of them.
+static bool travelling = false; // then the map's key waits
+static void AskGame(MapView &v, const MapData &m, bool opened) {
+    static TravelRun run;
+    static int lamps = 0;
+    if (opened || --lamps <= 0) {
+        v.progress.Lamps(GameFlag);
+        v.travel = !GameTravelSupported() ? TravelState::Unsupported
+                   : GameBossFight()      ? TravelState::Boss
+                                          : TravelState::Ready;
+        lamps = 30;
+    }
+    v.progress.Step(GameFlag, 48);
+    const uint64_t now = uint64_t(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    if (const int i = std::exchange(v.want_travel, -1); i >= 0 && !run.Running()) {
+        const Lamp &l = m.lamps[i];
+        const Group &g = m.groups[l.group];
+        Log("travel to %d", l.rp);
+        v.Busy((v.Polish() ? "Podróż: " : "Travelling: ") + l.name);
+        run.Start(l, g.oy - l.y, l.h, g.ox - l.x, now);
+    }
+    if (!run.Running()) return;
+    const TravelRun::State s = run.Step(now);
+    travelling = run.Running();
+    if (s == TravelRun::State::Arrived) {
+        Log("travel accepted");
+        v.want_close = true;
+    } else if (s == TravelRun::State::Failed) {
+        Log("travel failed: %s", run.why);
+        v.Busy("");
+        v.Notice(!std::strcmp(run.why, "menu")
+                     ? (v.Polish() ? "Gra nie pozwala teraz otworzyć menu, więc nie można podróżować"
+                                   : "The game's menu cannot be opened now, so there is no travel")
+                     : (v.Polish() ? "Gra odrzuciła podróż" : "The game refused to travel"));
+    }
+}
 static bool Paint(Dev &d, VkQueue q, const VkPresentInfoKHR &p, VkSemaphore *signal, bool opened) {
     auto fam = queues.find(q);
     if (fam == queues.end() || fam->second >= d.fam.size() ||
@@ -436,6 +494,7 @@ static bool Paint(Dev &d, VkQueue q, const VkPresentInfoKHR &p, VkSemaphore *sig
     io.DeltaTime = std::clamp(std::chrono::duration<float>(now - d.last).count(), .0001f, .1f);
     d.last = now;
     FeedInput(*d.view, w, h, opened);
+    AskGame(*d.view, *d.data, opened);
     VkCommandBufferBeginInfo be{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     be.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     const VkCommandBuffer c = s.cb[n];
@@ -464,7 +523,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueuePresent(VkQueue q, const VkPresentInf
     Dev *d = Find(q);
     HookInput();
     bool opened = false;
-    if (const int t = toggles.exchange(0); t & 1) {
+    if (const int t = toggles.exchange(0); t & 1 && !travelling) {
         opened = !is_open;
         is_open = opened;
         BlockSet(opened);

@@ -28,7 +28,7 @@ bool Gfx::Init(const Device &d, const MapData &map, MapView &view, const std::st
     YM_INSTANCE_FN(X)
     YM_DEVICE_FN(X)
 #undef X
-        VkFormatProperties fp;
+    VkFormatProperties fp;
     GetPhysicalDeviceFormatProperties(d.physical, VK_FORMAT_BC7_UNORM_BLOCK, &fp);
     if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT))
         throw std::runtime_error("the GPU has no BC7 textures");

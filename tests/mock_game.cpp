@@ -24,6 +24,60 @@ static int busy_now = 0;
 extern "C" __attribute__((visibility("default"))) int bbgpu_overlay_captures_input(void) { return busy_now; }
 static int menu_now;
 extern "C" __attribute__((visibility("default"))) int bbgpu_pointer_wanted() { return menu_now; }
+// Hunter's Atlas as bbport exports it: flags, the quick menu and the travel, each frame moved on by GameFrame().
+#define HOST extern "C" __attribute__((visibility("default")))
+struct Travel { // BbAtlasTravelDestination
+    int return_point;
+    uint32_t unlock_flag, on[8], off[8];
+    uint8_t on_count, off_count;
+    float arrival[3];
+};
+static bool quick_menu = false, menu_works = true, refuse = false, pads_read = true;
+static int travel_status = 0, travels = 0, travel_frames = 0, boss_foe = -1;
+static Travel went{};
+HOST int runtime_atlas_flag(uint32_t id) { return id % 3 == 0 && id != 9802 ? 0 : id == 9802 ? 0 : 1; }
+HOST int runtime_atlas_travel_supported() { return 1; }
+HOST int runtime_atlas_travel_status() { return travel_status; }
+HOST int runtime_map_menu_state(int *m) {
+    m[0] = quick_menu;
+    m[1] = quick_menu;
+    m[2] = 0;
+    return quick_menu;
+}
+HOST int runtime_atlas_travel_request(const Travel *t) {
+    if (!quick_menu || refuse) return 0;
+    went = *t;
+    ++travels;
+    travel_frames = 0;
+    travel_status = 1;
+    return 1;
+}
+HOST int runtime_map_read(uintptr_t at, void *out, uint64_t n) {
+    static const uintptr_t man = 0x1000000;
+    const int none = -1;
+    if (at == 0x805562878 && n == 8) return std::memcpy(out, &man, 8) != nullptr;
+    if (at == man + 0x165c && n == 4) return std::memcpy(out, &boss_foe, 4) != nullptr;
+    if ((at == man + 0x1670 || at == man + 0x1684) && n == 4) return std::memcpy(out, &none, 4) != nullptr;
+    return 0;
+}
+HOST int runtime_pad_button(const char *n) {
+    return !std::strcmp(n, "options") ? 6 : !std::strcmp(n, "circle") ? 1 : -1;
+}
+static void GameFrame(bool start, bool back) {
+    if (start && menu_works) quick_menu = !quick_menu;
+    if (back) quick_menu = false;
+    if (travel_status != 1 && travel_status != 2) return;
+    ++travel_frames;
+    if (travel_frames == 3) travel_status = 2;
+    if (travel_frames == 10) {
+        quick_menu = false; // loading
+        me.valid = 0;
+    }
+    if (travel_frames == 40) {
+        me.valid = 1;
+        travel_status = 3;
+    }
+}
 #define VK(x)                                                                                                          \
     do {                                                                                                               \
         VkResult r_ = (x);                                                                                             \
@@ -194,11 +248,13 @@ int main(int c, char **v) {
         vj = gp ? SDL_GetGamepadJoystick(gp) : nullptr;
         if (!gp) std::printf("no virtual pad: %s\n", SDL_GetError());
     }
-    if (c > 5 && !strcmp(v[5], "pad")) {
+    if (c > 5 && (!strcmp(v[5], "pad") || !strcmp(v[5], "travel"))) {
         // The game polls every 8 ms as sample.c does; `log` gets each press it sees. Every step ends with a look at the
         // picture.
+        enum { A = 0, B = 1, Y = 3, VIEW = 4, START = 6, L3 = 7, R3 = 8, RB = 10, UP = 11, LEFT = 13 };
         std::string log;
-        bool was[15]{}, moved = false;
+        bool was[15]{}, moved = false, esc_was = false;
+        int escapes = 0;
         const char *names[15] = {"A",  "B",  "X",  "Y",  "Back", "Guide", "Start", "L3",
                                  "R3", "LB", "RB", "Up", "Down", "Left",  "Right"};
         bool map = false;
@@ -211,12 +267,18 @@ int main(int c, char **v) {
             SDL_Event e;
             while (SDL_PollEvent(&e)) {
             }
-            for (int b = 0; b < 15; ++b) {
+            bool fresh[15]{};
+            for (int b = 0; b < 15 && pads_read; ++b) {
                 const bool d = SDL_GetGamepadButton(gp, SDL_GamepadButton(b));
+                fresh[b] = d && !was[b];
                 if (d && !was[b]) log += std::string(names[b]) + " ";
                 was[b] = d;
             }
-            const bool m = abs(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX)) > 5000;
+            const bool esc = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_ESCAPE], esc_now = esc && !esc_was;
+            esc_was = esc;
+            escapes += esc_now;
+            GameFrame(fresh[START] || esc_now, fresh[B]);
+            const bool m = pads_read && abs(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX)) > 5000;
             if (m && !moved) log += "stick ";
             moved = m;
             uint32_t i;
@@ -306,9 +368,62 @@ int main(int c, char **v) {
             log.clear();
         };
         const bool view = !getenv("YHARNAM_MAP_PAD");
-        enum { A = 0, B = 1, VIEW = 4, L3 = 7, R3 = 8, RB = 10, UP = 11, LEFT = 13 };
         wait(100);
         log.clear();
+        if (!strcmp(v[5], "travel")) {
+            const auto is = [&](bool ok, const char *what, int got) {
+                std::printf("%s  %s (%d)\n", ok ? "ok  " : "FAIL", what, got);
+                fails += !ok;
+            };
+            const auto to_lamp = [&] {
+                tap(VIEW, 60);
+                tap(Y, 60);
+                tap(A, 60);
+                tap(A, 60);
+            };
+            const auto end = [&](const char *what, const char *sees, bool open) {
+                wait(1200);
+                expect(what, sees, open);
+            };
+            to_lamp();
+            end("travel: the game gets its menu button, nothing else", "Start ", false);
+            is(travels == 1 && went.return_point > 2000000 && went.unlock_flag % 3 != 0, "one travel, to a lit lamp",
+               went.return_point);
+            is(me.valid && !quick_menu, "arrived", travel_status);
+            refuse = true;
+            to_lamp();
+            end("refused: the menu opened for it is closed again, the map stays", "Start B ", true);
+            is(travels == 1 && !quick_menu, "no travel, no menu left open", travels);
+            tap(VIEW, 60);
+            end("View closes the map", "", false);
+            refuse = false;
+            menu_works = false;
+            to_lamp();
+            wait(2600);
+            end("the game's menu does not open: given up, no second press", "Start ", true);
+            is(travels == 1, "no travel", travels);
+            tap(B, 60);
+            end("B closes the map", "", false);
+            menu_works = true;
+            boss_foe = 5;
+            to_lamp();
+            end("a boss fight: refused by the map itself", "", true);
+            is(travels == 1, "no travel", travels);
+            boss_foe = -1;
+            tap(B, 60);
+            tap(B, 60);
+            end("closed", "", false);
+            // Nobody reads a gamepad: then the keyboard's key.
+            pads_read = false;
+            std::fill(was, was + 15, false);
+            wait(700);
+            log.clear();
+            to_lamp();
+            wait(1200);
+            is(travels == 2 && escapes == 1, "without a gamepad Escape opens the menu, once", escapes);
+            std::printf("%d failed\n", fails);
+            return fails != 0;
+        }
         if (!view) {
             tap(VIEW, 60);
             expect("View switched off: the game's at once", "Back ", false);

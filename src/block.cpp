@@ -6,6 +6,8 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <elf.h>
+#include <fstream>
+#include <string>
 #include <link.h>
 #include <mutex>
 #include <sys/mman.h>
@@ -20,7 +22,9 @@ static decltype(&SDL_GetGamepadButton) button;
 static decltype(&SDL_GetGamepadAxis) axis;
 static decltype(&SDL_GetGamepadID) pad_id;
 static decltype(&SDL_GetTicks) ticks;
-static const bool none[SDL_SCANCODE_COUNT]{};
+static bool none[SDL_SCANCODE_COUNT]{};     // what a poll of the keyboard gets while the map is open
+static std::atomic<int> pressed_button{-1}; // BlockPress
+static std::atomic<Uint64> pad_polled{0};   // when bbport last looked at a gamepad
 // One gamepad, kept from its events. SDL holds its joystick lock while it sends them, and a poll takes the
 // same lock: a poll never sees a press whose event was not handled here yet. So: never call SDL under `m`.
 struct Slot {
@@ -79,6 +83,8 @@ template <class V, class Read, class Judge> static V Same(SDL_Gamepad *g, Read r
     return V(0);
 }
 static bool SDLCALL Button(SDL_Gamepad *g, SDL_GamepadButton b) {
+    pad_polled = ticks();
+    if (open_ && b == pressed_button) return true;
     if (b < 0 || b >= 30) return !open_ && button(g, b);
     return Same<bool>(
         g, [&] { return button(g, b); },
@@ -107,6 +113,40 @@ static bool GameMenu() {
     return f && f();
 }
 bool BlockIsOpen() { return open_; }
+// The key of an input in bbport.ini ("key.options=Escape"), else bbport's default for it.
+static SDL_Scancode OptionsKey(Press p) {
+    static decltype(&SDL_GetScancodeFromName) scan =
+        reinterpret_cast<decltype(scan)>(dlsym(RTLD_DEFAULT, "SDL_GetScancodeFromName"));
+    const char *path = getenv("BB_CONFIG"), *home = getenv("HOME");
+    std::ifstream f(path && *path ? std::string(path)
+                                  : std::string(home ? home : "") + "/.local/share/bbport/bbport.ini");
+    bool classic = false;
+    SDL_Scancode options = SDL_SCANCODE_UNKNOWN, circle = SDL_SCANCODE_UNKNOWN;
+    const auto key = [&](const std::string &v) {
+        return scan ? scan(v.substr(0, v.find(',')).c_str()) : SDL_SCANCODE_UNKNOWN;
+    };
+    for (std::string l; std::getline(f, l);) {
+        if (l == "keyboard_layout=classic") classic = true;
+        if (l.starts_with("key.options=")) options = key(l.substr(12));
+        if (l.starts_with("key.circle=")) circle = key(l.substr(11));
+    }
+    if (options == SDL_SCANCODE_UNKNOWN) options = classic ? SDL_SCANCODE_RETURN : SDL_SCANCODE_ESCAPE;
+    if (circle == SDL_SCANCODE_UNKNOWN) circle = classic ? SDL_SCANCODE_LSHIFT : options; // Escape goes back in a menu
+    return p == Press::Menu ? options : circle;
+}
+void BlockPress(Press p) {
+    static SDL_Scancode key = SDL_SCANCODE_UNKNOWN;
+    pressed_button = -1;
+    none[key] = false;
+    if (p == Press::None) return;
+    static const auto bound = reinterpret_cast<int (*)(const char *)>(dlsym(RTLD_DEFAULT, "runtime_pad_button"));
+    const int b = bound ? bound(p == Press::Menu ? "options" : "circle")
+                        : int(p == Press::Menu ? SDL_GAMEPAD_BUTTON_START : SDL_GAMEPAD_BUTTON_EAST);
+    if (b >= 0 && ticks && ticks() - pad_polled < 500)
+        pressed_button = b;
+    else
+        none[key = OptionsKey(p)] = true;
+}
 PadEvent BlockPad(const SDL_Event &e) {
     if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
         std::lock_guard l(m);
@@ -186,6 +226,7 @@ std::vector<PadNow> BlockPads() {
     return r;
 }
 void BlockSet(bool o) {
+    if (!o) BlockPress(Press::None);
     const uint32_t held = o || !mouse ? 0 : mouse(nullptr, nullptr);
     std::lock_guard l(m);
     if (o == open_) return;

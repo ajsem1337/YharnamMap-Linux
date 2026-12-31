@@ -4,6 +4,8 @@
 #include "map_data.h"
 #include "imgui.h"
 #include "pad.h"
+#include "pins.h"
+#include "progress.h"
 #include <set>
 namespace ym {
 struct Player {
@@ -11,12 +13,26 @@ struct Player {
     uint32_t block = 0;
     float x = 0, y = 0, z = 0, yaw = 0;
 };
+enum class List { None, Points, Menu, Lamps };
+enum class Ask { None, Travel, Stamp, Clear };
+enum class TravelState { Ready, Unsupported, Boss };
 class MapView {
 public:
-    MapView(const MapData &d, bool polish) : d_(d), pl_(polish) {}
+    MapView(const MapData &d, bool polish) : d_(d), pl_(polish) { Bind(); }
     std::vector<ImTextureID> textures; // one for each MapData::textures
     ImFont *font = nullptr;
-    bool want_close = false;                  // Esc or the map key inside the map
+    bool want_close = false; // Esc or the map key inside the map
+    // The player's own things and what the save says; Bind once both are filled or loaded.
+    Pins pins;
+    Progress progress;
+    void Bind();
+    // Travel is carried out by the layer: it says whether it can be done, takes the lamp asked for (an index of
+    // MapData::lamps, then -1 again) and shows how it goes. While something is busy the map takes no input.
+    TravelState travel = TravelState::Unsupported;
+    int want_travel = -1;
+    void Busy(const std::string &text) { busy_ = text; }
+    void Notice(const std::string &text);
+    bool Polish() const { return pl_; }
     void Open(const Player &p);               // centres on the player
     void Draw(const Player &p);               // between NewFrame and Render
     void Pad(const PadFrame &f) { pad_ = f; } // before Draw, each frame
@@ -31,8 +47,11 @@ public:
     int PageNow() const { return page_; }
     int Level() const { return level_; }
     bool Following() const { return follow_; }
-    bool PanelOpen() const { return panel_ || menu_; }
-    bool Sea() const { return sea_; }
+    bool PanelOpen() const { return list_ != List::None; }
+    List Listing() const { return list_; }
+    Ask Asking() const { return ask_; }
+    int Row() const { return row_; }
+    bool Sea() const { return pins.sea; }
     size_t Shown() const { return shown_.size(); }
     // For the preview.
     void SetPage(int page);
@@ -47,26 +66,31 @@ public:
         follow_ = false;
     }
     void ShowKinds(const std::set<int> &k) { shown_ = k; }
-    void SetPanel(bool on) {
-        panel_ = on;
-        menu_ = false;
+    void SetList(List l) {
+        list_ = l;
+        row_ = 0;
     }
-    void SetMenu(bool on) {
-        menu_ = on;
-        panel_ = false;
+    void SetAsk(Ask a, int lamp = 0) {
+        ask_ = a;
+        ask_lamp_ = lamp;
     }
-    void SetSea(bool on) { sea_ = on; }
     void Fit();
 
 private:
     const MapData &d_;
     bool pl_;
     int page_ = 0, level_ = 0;
-    bool auto_level_ = true, follow_ = true, sea_ = true, panel_ = false, dragging_ = false;
+    bool auto_level_ = true, follow_ = true, dragging_ = false, pressed_ = false;
+    List list_ = List::None;
+    Ask ask_ = Ask::None;
+    int ask_lamp_ = 0, top_ = 0; // top_: first row shown of the lamp list
+    bool reveal_ = false, nav_ = false;
+    float ask_x_ = 0, ask_y_ = 0, notice_left_ = 0;
+    std::string busy_, notice_;
     float cx_ = 0, cy_ = 0, gx_ = 0, gy_ = 0, zoom_ = 3, goal_zoom_ = 3,
           ui_ = 1; // zoom: pixels of a 1440-line screen per map unit
     PadFrame pad_;
-    bool by_pad_ = false, menu_ = false;
+    bool by_pad_ = false;
     float moved_ = 0, vx_ = 0, vy_ = 0, vz_ = 0, repeat_ = 0;
     int row_ = 0, held_ = 0;
     bool still_ = false;
@@ -84,6 +108,22 @@ private:
     float MinZoom() const;
     void Input();
     void PadInput();
+    void ListInput();
+    void AskInput();
+    enum TargetKind { kNothing = 0, kLamp = 1, kBeacon = 2, kMarker = 4 };
+    struct Target {
+        TargetKind kind = kNothing;
+        int i = -1;
+    };
+    Target Under(int kinds) const; // what of these is under the pointer
+    void Act();                    // travel, or place or take a beacon
+    void Mark();                   // place or take a marker
+    void PlaceMarker();
+    void Go(int lamp); // looks at it
+    std::vector<int> Lit() const;
+    void OpenLamps();
+    void Save();
+    std::string Status(size_t mark) const;
     void Center();
     void Device();
     int Rows() const;
@@ -100,11 +140,16 @@ private:
     void Sheet(ImDrawList *l);
     void Signs(ImDrawList *l);
     void Names(ImDrawList *l);
+    void PinsOn(ImDrawList *l);
+    ImVec2 AtEdge(ImVec2 c, float m, float &dx, float &dy) const;
     void Hunter(ImDrawList *l);
     void Frame(ImDrawList *l);
     void Hints(ImDrawList *l);
     float Glyph(ImDrawList *l, uint32_t b, float x, float y, float h, bool draw) const;
     void Panel(ImDrawList *l);
+    void Question(ImDrawList *l);
+    void Banner(ImDrawList *l);
+    float PanelWidth() const { return list_ == List::None ? 0 : (list_ == List::Lamps ? 520 : 430) * ui_; }
     void Tip(ImDrawList *l);
 };
 } // namespace ym

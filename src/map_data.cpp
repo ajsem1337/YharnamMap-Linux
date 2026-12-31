@@ -27,6 +27,37 @@ static Json Header(const uint8_t *p, size_t size, const char *magic, size_t &pay
     payload = 12 + n;
     return Json::parse(p + 12, p + 12 + n);
 }
+// Besides its own flag a lamp may need another one, mostly that of the foe whose fall raises it (from the lamp table
+// of Hunter's Atlas by MikeTat1988). The Hypogean Gaol's goes out with the blood moon.
+struct LampRule {
+    int rp;
+    uint32_t flag;
+    bool set;
+};
+static constexpr LampRule kLampRules[] = {
+    {2102950, 9401, true},     {2202951, 12201800, true}, {2302951, 12301800, true}, {2302952, 12301700, true},
+    {2402951, 12401800, true}, {2412950, 9401, true},     {2412952, 12411700, true}, {2412953, 12411800, true},
+    {2422951, 12421800, true}, {2422952, 12421700, true}, {2502952, 12501800, true}, {2602951, 12601800, true},
+    {2702951, 12701800, true}, {2802951, 12801800, true}, {2802952, 9802, false},    {3202952, 13201803, true},
+    {3302951, 13301800, true}, {3402952, 13401800, true}, {3402953, 13401850, true}, {3502951, 13501850, true},
+    {3502952, 13501800, true}, {3602952, 13601800, true}};
+// The keys of yharnam.marks: f done, w there while one is set, n [first,last] there while none is, v and x more of
+// both, l not to be had before one is set. "b" (a boss of the dungeon the hunter is in) says nothing about a place.
+static Conditions Flags(const Json &m) {
+    Conditions c;
+    const auto take = [&](const char *key, std::vector<uint32_t> &to) {
+        if (m.contains(key)) to = m[key].get<std::vector<uint32_t>>();
+    };
+    take("f", c.done);
+    take("w", c.here);
+    take("v", c.also);
+    take("x", c.gone);
+    take("l", c.after);
+    if (m.contains("n"))
+        for (uint32_t i = m["n"].at(0), last = m["n"].at(1); i <= last && c.untouched.size() < 100; ++i)
+            c.untouched.push_back(i);
+    return c;
+}
 MapData::~MapData() {
     if (art_) munmap(const_cast<uint8_t *>(art_), art_size_);
 }
@@ -97,9 +128,20 @@ bool MapData::Load(const std::string &dir, const std::string &lang) try {
     }
     std::vector<std::string> titles;
     for (const auto &t : j.at("titles")) titles.push_back(Localized(t.at("names"), lang));
-    for (const auto &l : j.at("lamps"))
-        lamps.push_back(
-            {l.at("group"), l.at("rp"), l.at("x"), l.at("y"), l.at("h"), l.at("flag"), Localized(l.at("names"), lang)});
+    for (const auto &l : j.at("lamps")) {
+        Lamp x{l.at("group"),
+               l.at("rp"),
+               l.at("x"),
+               l.at("y"),
+               l.at("h"),
+               l.at("flag"),
+               Localized(l.at("names"), lang),
+               {},
+               {}};
+        for (const LampRule &r : kLampRules)
+            if (r.rp == x.rp) (r.set ? x.on : x.off).push_back(r.flag);
+        lamps.push_back(std::move(x));
+    }
     for (const auto &s : j.at("signs"))
         signs.push_back({s.at("kind"), s.at("group"), s.at("x"), s.at("y"), s.at("lo"), s.at("hi"),
                          s.contains("names") ? Localized(s["names"], lang) : std::string()});
@@ -137,7 +179,7 @@ bool MapData::Load(const std::string &dir, const std::string &lang) try {
             if (w.is_array() && w.size() > 1 && w[1].is_number_integer() && w[1].get<int>() > 1)
                 t += " x" + std::to_string(w[1].get<int>());
         }
-        marks.push_back({m[0], g, groups[g].ox - wz, groups[g].oy - wx, h, t});
+        marks.push_back({m[0], g, groups[g].ox - wz, groups[g].oy - wx, h, t, Flags(m[6])});
     }
     return true;
 } catch (const std::exception &e) {

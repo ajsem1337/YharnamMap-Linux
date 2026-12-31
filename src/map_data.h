@@ -51,10 +51,11 @@ struct Name {
     std::string text;
 };
 struct Lamp {
-    int group, rp;
+    int group, rp; // rp: the game's return point, the lamp's number
     float x, y, h;
-    uint32_t flag;
+    uint32_t flag; // set once it is lit; 0: always
     std::string name;
+    std::vector<uint32_t> on, off; // and these must be set, or not set, for it to stand there
 };
 struct Sign {
     int kind, group;
@@ -65,10 +66,15 @@ struct Link {
     int page;
     float ax, ay, bx, by;
 };
+// Event flags of the game that say how a mark stands. Of each list one flag set is enough.
+struct Conditions {
+    std::vector<uint32_t> done, here, untouched, also, gone, after;
+};
 struct Mark {
     int kind, group;
     float x, y, h;
     std::string text;
+    Conditions cond;
 };
 
 class MapData {

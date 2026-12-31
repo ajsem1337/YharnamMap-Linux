@@ -36,7 +36,8 @@ int main(int argc, char **argv) {
     float zoom = 0, cx = NAN, cy = NAN;
     std::set<int> kinds;
     std::string marks;
-    bool panel = false, paper = false, fit = false, pad = false, menu = false;
+    bool panel = false, paper = false, fit = false, pad = false, menu = false, lamps = false, demo = false;
+    std::string ask, state;
     PadReader reader;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -71,6 +72,14 @@ int main(int argc, char **argv) {
             pad = true;
         else if (a == "--menu")
             menu = true;
+        else if (a == "--lamps")
+            lamps = true;
+        else if (a == "--demo")
+            demo = true;
+        else if (a == "--ask")
+            ask = v();
+        else if (a == "--state")
+            state = v();
         else if (a == "--fit")
             fit = true;
         else
@@ -150,6 +159,8 @@ int main(int argc, char **argv) {
     int rc = 0;
     {
         MapView view(map, lang == "polpl");
+        if (!state.empty() && !view.pins.Load(state)) return Die(view.pins.error);
+        view.Bind();
         Gfx g;
         if (!g.Init({ctx.inst, pd, dev, queue, fam, VK_API_VERSION_1_1, Load, &ctx}, map, view,
                     art + "/native-font.ttf", art + "/fallback.ttf", 3))
@@ -160,11 +171,20 @@ int main(int argc, char **argv) {
             if (level >= 0) view.SetLevel(level);
             if (!std::isnan(cx)) view.SetCenter(cx, cy);
             if (zoom > 0) view.SetZoom(zoom);
-            view.ShowKinds(kinds);
-            view.SetPanel(panel);
-            if (menu) view.SetMenu(true);
+            if (!kinds.empty()) view.ShowKinds(kinds);
+            if (demo) { // a save that never was, to see how the states look
+                view.progress.Lamps([](uint32_t f) { return int(f / 10 % 3 != 0); });
+                view.progress.Step([](uint32_t f) { return int(f / 10 % 2); }, 1 << 20);
+                view.travel = TravelState::Ready;
+            }
+            view.SetList(panel ? List::Points : menu ? List::Menu : lamps ? List::Lamps : List::None);
+            view.SetAsk(ask == "travel"  ? Ask::Travel
+                        : ask == "stamp" ? Ask::Stamp
+                        : ask == "clear" ? Ask::Clear
+                                         : Ask::None,
+                        6);
             view.UsePad(pad);
-            view.SetSea(!paper);
+            view.pins.sea = !paper;
         };
         VkCommandPool pool;
         VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};

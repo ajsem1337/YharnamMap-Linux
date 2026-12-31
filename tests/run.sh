@@ -25,5 +25,6 @@ P
   echo "format $fmt ${w}x$h: exit $rc, validation errors $n"; [[ $rc == 0 && $n == 0 ]] || bad=1
 done; rm -f "$T"/*.rgba
 "$R/out/mock-game" "$T" 44 640 360 pad > "$T/log-pad.txt" 2>&1 || bad=1; cat "$T/log-pad.txt"; grep -q 'Validation Error' "$T/log-pad.txt" && bad=1
+"$R/out/mock-game" "$T" 44 640 360 travel > "$T/log-travel.txt" 2>&1 || bad=1; cat "$T/log-travel.txt"; grep -q 'Validation Error' "$T/log-travel.txt" && bad=1
 YHARNAM_MAP_PAD=0 "$R/out/mock-game" "$T" 44 640 360 pad > "$T/log-pad0.txt" 2>&1 || bad=1; grep -E 'ok|FAIL|failed' "$T/log-pad0.txt"
 exit $bad

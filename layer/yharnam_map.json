@@ -6,7 +6,7 @@
     "library_path": "../out/libyharnam_map.so",
     "api_version": "1.4.0",
     "implementation_version": "1",
-    "description": "Map of Yharnam, native Linux prototype",
+    "description": "Map of Yharnam for bbport on Linux",
     "functions": { "vkNegotiateLoaderLayerInterfaceVersion": "vkNegotiateLoaderLayerInterfaceVersion" },
     "enable_environment": { "YHARNAM_MAP": "1" },
     "disable_environment": { "DISABLE_YHARNAM_MAP": "1" }

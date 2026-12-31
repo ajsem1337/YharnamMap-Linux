@@ -12,21 +12,23 @@
 #define YM_INSTANCE_FN(X) X(GetPhysicalDeviceMemoryProperties) X(GetPhysicalDeviceFormatProperties)
 #define YM_DEVICE_FN(X)                                                                                                \
     X(CreateImage)                                                                                                     \
-    X(DestroyImage) X(GetImageMemoryRequirements) X(AllocateMemory) X(FreeMemory) X(BindImageMemory)                   \
-        X(CreateImageView) X(DestroyImageView) X(CreateBuffer) X(DestroyBuffer) X(GetBufferMemoryRequirements)         \
-            X(BindBufferMemory) X(MapMemory) X(UnmapMemory) X(CreateSampler) X(DestroySampler) X(CreateRenderPass)     \
-                X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(CreateCommandPool)                   \
-                    X(DestroyCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer)          \
-                        X(ResetCommandBuffer) X(QueueSubmit) X(QueueWaitIdle) X(DeviceWaitIdle) X(CreateFence)         \
-                            X(DestroyFence) X(WaitForFences) X(ResetFences) X(CreateSemaphore) X(DestroySemaphore)     \
-                                X(CreateShaderModule) X(DestroyShaderModule) X(CreateDescriptorSetLayout)              \
-                                    X(DestroyDescriptorSetLayout) X(CreatePipelineLayout) X(DestroyPipelineLayout)     \
-                                        X(CreateGraphicsPipelines) X(DestroyPipeline) X(CreateDescriptorPool)          \
-                                            X(DestroyDescriptorPool) X(AllocateDescriptorSets) X(UpdateDescriptorSets) \
-                                                X(CmdPipelineBarrier) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer)  \
-                                                    X(CmdBeginRenderPass) X(CmdEndRenderPass) X(CmdBindPipeline)       \
-                                                        X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdSetViewport) \
-                                                            X(CmdSetScissor) X(CmdDraw)
+    X(DestroyImage)                                                                                                    \
+    X(GetImageMemoryRequirements)                                                                                      \
+    X(AllocateMemory)                                                                                                  \
+    X(FreeMemory) X(BindImageMemory) X(CreateImageView) X(DestroyImageView) X(CreateBuffer) X(DestroyBuffer)           \
+        X(GetBufferMemoryRequirements) X(BindBufferMemory) X(MapMemory) X(UnmapMemory) X(CreateSampler)                \
+            X(DestroySampler) X(CreateRenderPass) X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer)      \
+                X(CreateCommandPool) X(DestroyCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer)             \
+                    X(EndCommandBuffer) X(ResetCommandBuffer) X(QueueSubmit) X(QueueWaitIdle) X(DeviceWaitIdle)        \
+                        X(CreateFence) X(DestroyFence) X(WaitForFences) X(ResetFences) X(CreateSemaphore)              \
+                            X(DestroySemaphore) X(CreateShaderModule) X(DestroyShaderModule)                           \
+                                X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreatePipelineLayout)     \
+                                    X(DestroyPipelineLayout) X(CreateGraphicsPipelines) X(DestroyPipeline)             \
+                                        X(CreateDescriptorPool) X(DestroyDescriptorPool) X(AllocateDescriptorSets)     \
+                                            X(UpdateDescriptorSets) X(CmdPipelineBarrier) X(CmdCopyBufferToImage)      \
+                                                X(CmdCopyImageToBuffer) X(CmdBeginRenderPass) X(CmdEndRenderPass)      \
+                                                    X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants)    \
+                                                        X(CmdSetViewport) X(CmdSetScissor) X(CmdDraw)
 namespace ym {
 using Loader = PFN_vkVoidFunction (*)(const char *name, void *user); // instance and device functions by name
 struct Device {
@@ -60,10 +62,11 @@ public:
     std::string error;
     VkImage image() const { return color_; }
 #define X(n) PFN_vk##n n = nullptr;
-YM_INSTANCE_FN(X)
-YM_DEVICE_FN(X)
+    YM_INSTANCE_FN(X)
+    YM_DEVICE_FN(X)
 #undef X
-    private : Device d_ {};
+private:
+    Device d_{};
     bool backend_ = false;
     uint32_t w_ = 0, h_ = 0;
     struct Tex {
