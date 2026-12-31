@@ -108,7 +108,7 @@ bool BlockBusy() {
     static const auto f = reinterpret_cast<int (*)()>(dlsym(RTLD_DEFAULT, "bbgpu_overlay_captures_input"));
     return f && f();
 }
-static bool GameMenu() {
+bool BlockGameMenu() {
     static const auto f = reinterpret_cast<int (*)()>(dlsym(RTLD_DEFAULT, "bbgpu_pointer_wanted"));
     return f && f();
 }
@@ -158,7 +158,7 @@ PadEvent BlockPad(const SDL_Event &e) {
         return {true, false};
     const bool on = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, busy = on && !is_axis &&
                                                                     e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK &&
-                                                                    !open_ && (BlockBusy() || GameMenu());
+                                                                    !open_ && (BlockBusy() || BlockGameMenu());
     const Uint64 now = ticks();
     const SDL_JoystickID id = is_axis ? e.gaxis.which : e.gbutton.which;
     std::lock_guard l(m);

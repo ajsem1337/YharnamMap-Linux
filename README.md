@@ -3,7 +3,7 @@
 ![Made with AI](https://raw.githubusercontent.com/ajsem1337/ajsem1337/main/assets/made-with-ai.svg)
 [![CI](https://img.shields.io/github/actions/workflow/status/ajsem1337/YharnamMap-Linux/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=F2C9DC&label=CI&labelColor=161B22)](https://github.com/ajsem1337/YharnamMap-Linux/actions/workflows/ci.yml)
 
-Native Vulkan map for Bloodborne on [bbport Linux](https://github.com/ayozetr/bloodborne_linux). Track your position, switch floors, travel to lit lamps and mark points of interest.
+Native Vulkan map for Bloodborne on [bbport Linux](https://github.com/ayozetr/bloodborne_linux). Track your position, switch floors, travel to lit lamps, mark points of interest and find your way with an in-game compass.
 
 Independent implementation using [ScarletWong’s Map of Yharnam](https://www.nexusmods.com/bloodborne/mods/899). Download the map data separately.
 
@@ -42,6 +42,10 @@ Open **Map** from the quick menu or tap **View** / **N**. Hold View for gestures
 | Back / close | B | Esc |
 
 Travel is disabled during boss fights. Some dungeon items have no completion flag.
+
+### Compass
+
+A strip at the top of the screen follows the camera and points to your beacons, markers, lost blood echoes and, if you want, nearby points of the categories switched on in the legend. It hides in menus, dialogue, cutscenes and loading screens. Switch it or any of its parts in **Map settings**.
 
 **Log** `~/.local/share/yharnam-map/map.log` · [GPL-3.0-or-later](LICENSE)
 

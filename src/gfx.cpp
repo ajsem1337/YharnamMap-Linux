@@ -2,6 +2,7 @@
 #include "gfx.h"
 #include "../third_party/imgui/backends/imgui_impl_vulkan.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <unistd.h>
@@ -11,6 +12,12 @@ namespace ym {
 static void Ok(VkResult r, const char *what) {
     if (r < 0) throw std::runtime_error(std::string(what) + " failed: " + std::to_string(int(r)));
 }
+struct Push {
+    int mode;
+    float white;
+    int32_t x, y;
+    float alpha;
+}; // shaders/compose.frag
 static constexpr VkFormat kColor = VK_FORMAT_R8G8B8A8_UNORM;
 uint32_t Gfx::Memory(uint32_t bits, VkMemoryPropertyFlags f) const {
     VkPhysicalDeviceMemoryProperties p;
@@ -108,16 +115,16 @@ bool Gfx::Init(const Device &d, const MapData &map, MapView &view, const std::st
     dl.bindingCount = 1;
     dl.pBindings = &b;
     Ok(CreateDescriptorSetLayout(d.device, &dl, nullptr, &dsl_), "set layout");
-    VkPushConstantRange pr{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8};
+    VkPushConstantRange pr{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Push)};
     VkPipelineLayoutCreateInfo pc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pc.setLayoutCount = 1;
     pc.pSetLayouts = &dsl_;
     pc.pushConstantRangeCount = 1;
     pc.pPushConstantRanges = &pr;
     Ok(CreatePipelineLayout(d.device, &pc, nullptr, &pl_), "pipeline layout");
-    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dp.maxSets = 1;
+    dp.maxSets = 2;
     dp.poolSizeCount = 1;
     dp.pPoolSizes = &ps;
     Ok(CreateDescriptorPool(d.device, &dp, nullptr, &pool_), "descriptor pool");
@@ -125,20 +132,34 @@ bool Gfx::Init(const Device &d, const MapData &map, MapView &view, const std::st
     da.descriptorPool = pool_;
     da.descriptorSetCount = 1;
     da.pSetLayouts = &dsl_;
-    Ok(AllocateDescriptorSets(d.device, &da, &set_), "descriptor set");
-    Upload(map, view);
+    Ok(AllocateDescriptorSets(d.device, &da, &map_.set), "descriptor set");
+    Ok(AllocateDescriptorSets(d.device, &da, &strip_.set), "descriptor set");
+    tex_.assign(map.textures.size(), {});
+    view.textures.assign(map.textures.size(), ImTextureID{});
+    Upload(map, view, true);
     return true;
 } catch (const std::exception &e) {
     error = e.what();
     return false;
 }
 
-void Gfx::Upload(const MapData &map, MapView &view) {
+bool Gfx::Sheets(const MapData &map, MapView &view) try {
+    ImGui::SetCurrentContext(imgui);
+    Upload(map, view, false);
+    return true;
+} catch (const std::exception &e) {
+    error = e.what();
+    return false;
+}
+void Gfx::Upload(const MapData &map, MapView &view, bool signs) {
+    const auto due = [&](size_t i) { return !tex_[i].i && (!signs || map.textures[i].name == "signs"); };
     VkBuffer buf = VK_NULL_HANDLE;
     VkDeviceMemory mem = VK_NULL_HANDLE;
     VkCommandPool pool = VK_NULL_HANDLE;
     VkDeviceSize total = 0;
-    for (const Texture &t : map.textures) total = std::max<VkDeviceSize>(total, t.size);
+    for (size_t i = 0; i < map.textures.size(); ++i)
+        if (due(i)) total = std::max<VkDeviceSize>(total, map.textures[i].size);
+    if (!total) return;
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = total;
     bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -162,9 +183,11 @@ void Gfx::Upload(const MapData &map, MapView &view) {
     ca.commandPool = pool;
     ca.commandBufferCount = 1;
     Ok(AllocateCommandBuffers(d_.device, &ca, &c), "command buffer");
-    for (const Texture &t : map.textures) {
+    for (size_t n = 0; n < map.textures.size(); ++n) {
+        if (!due(n)) continue;
+        const Texture &t = map.textures[n];
         std::memcpy(p, map.Pixels(t), t.size);
-        Tex x{};
+        Tex &x = tex_[n];
         VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ii.imageType = VK_IMAGE_TYPE_2D;
         ii.format = VK_FORMAT_BC7_UNORM_BLOCK;
@@ -220,31 +243,21 @@ void Gfx::Upload(const MapData &map, MapView &view) {
         vi.format = ii.format;
         vi.subresourceRange = mb.subresourceRange;
         Ok(CreateImageView(d_.device, &vi, nullptr, &x.v), "view");
-        tex_.push_back(x);
-        view.textures.push_back(
-            (ImTextureID)ImGui_ImplVulkan_AddTexture(linear_, x.v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+        view.textures[n] =
+            (ImTextureID)ImGui_ImplVulkan_AddTexture(linear_, x.v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
     DestroyCommandPool(d_.device, pool, nullptr);
     DestroyBuffer(d_.device, buf, nullptr);
     FreeMemory(d_.device, mem, nullptr);
 }
-void Gfx::DropColor() {
-    if (!color_ && !color_mem_) return;
-    DestroyFramebuffer(d_.device, fb_, nullptr);
-    DestroyImageView(d_.device, color_view_, nullptr);
-    DestroyImage(d_.device, color_, nullptr);
-    FreeMemory(d_.device, color_mem_, nullptr);
-    fb_ = VK_NULL_HANDLE;
-    color_view_ = VK_NULL_HANDLE;
-    color_ = VK_NULL_HANDLE;
-    color_mem_ = VK_NULL_HANDLE;
+void Gfx::Drop(Canvas &c) {
+    if (c.fb) DestroyFramebuffer(d_.device, c.fb, nullptr);
+    if (c.view) DestroyImageView(d_.device, c.view, nullptr);
+    if (c.image) DestroyImage(d_.device, c.image, nullptr);
+    if (c.mem) FreeMemory(d_.device, c.mem, nullptr);
+    c = {.set = c.set};
 }
-bool Gfx::Resize(uint32_t w, uint32_t h) try {
-    if (w == w_ && h == h_ && color_) return true;
-    if (color_) QueueWaitIdle(d_.queue);
-    DropColor();
-    w_ = w;
-    h_ = h;
+void Gfx::Make(Canvas &c, uint32_t w, uint32_t h) {
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D;
     ii.format = kColor;
@@ -252,55 +265,55 @@ bool Gfx::Resize(uint32_t w, uint32_t h) try {
     ii.mipLevels = ii.arrayLayers = 1;
     ii.samples = VK_SAMPLE_COUNT_1_BIT;
     ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    Ok(CreateImage(d_.device, &ii, nullptr, &color_), "map image");
+    Ok(CreateImage(d_.device, &ii, nullptr, &c.image), "map image");
     VkMemoryRequirements r;
-    GetImageMemoryRequirements(d_.device, color_, &r);
+    GetImageMemoryRequirements(d_.device, c.image, &r);
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = r.size;
     ai.memoryTypeIndex = Memory(r.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    Ok(AllocateMemory(d_.device, &ai, nullptr, &color_mem_), "map memory");
-    BindImageMemory(d_.device, color_, color_mem_, 0);
+    Ok(AllocateMemory(d_.device, &ai, nullptr, &c.mem), "map memory");
+    BindImageMemory(d_.device, c.image, c.mem, 0);
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image = color_;
+    vi.image = c.image;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vi.format = kColor;
     vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    Ok(CreateImageView(d_.device, &vi, nullptr, &color_view_), "map view");
+    Ok(CreateImageView(d_.device, &vi, nullptr, &c.view), "map view");
     VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fi.renderPass = pass_;
     fi.attachmentCount = 1;
-    fi.pAttachments = &color_view_;
+    fi.pAttachments = &c.view;
     fi.width = w;
     fi.height = h;
     fi.layers = 1;
-    Ok(CreateFramebuffer(d_.device, &fi, nullptr, &fb_), "map framebuffer");
-    VkDescriptorImageInfo di{linear_, color_view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    Ok(CreateFramebuffer(d_.device, &fi, nullptr, &c.fb), "map framebuffer");
+    VkDescriptorImageInfo di{linear_, c.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet ws{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    ws.dstSet = set_;
+    ws.dstSet = c.set;
     ws.descriptorCount = 1;
     ws.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     ws.pImageInfo = &di;
     UpdateDescriptorSets(d_.device, 1, &ws, 0, nullptr);
+}
+bool Gfx::Resize(uint32_t w, uint32_t h) try {
+    if (w == w_ && h == h_ && map_.image) return true;
+    if (map_.image) QueueWaitIdle(d_.queue);
+    Drop(map_);
+    w_ = w;
+    h_ = h;
+    Make(map_, w, h);
     return true;
 } catch (const std::exception &e) {
     error = e.what();
     return false;
 }
-void Gfx::Record(VkCommandBuffer c, MapView &view, const Player &p) {
-    ImGui::SetCurrentContext(imgui);
-    ImGui::GetIO().DisplaySize = {float(w_), float(h_)};
-    ImGui_ImplVulkan_NewFrame();
-    ImGui::NewFrame();
-    view.Draw(p);
-    ImGui::Render();
-    VkClearValue v{};
-    v.color = {{.03f, .035f, .04f, 1}};
+void Gfx::Pass(VkCommandBuffer c, const Canvas &to, uint32_t w, uint32_t h, const VkClearValue &clear) {
     VkRenderPassBeginInfo b{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     b.renderPass = pass_;
-    b.framebuffer = fb_;
-    b.renderArea.extent = {w_, h_};
+    b.framebuffer = to.fb;
+    b.renderArea.extent = {w, h};
     b.clearValueCount = 1;
-    b.pClearValues = &v;
+    b.pClearValues = &clear;
     // The letters the frame added go up first (its own submit), so not inside the pass.
     if (ImDrawData *dd = ImGui::GetDrawData()) {
         if (dd->Textures)
@@ -311,7 +324,46 @@ void Gfx::Record(VkCommandBuffer c, MapView &view, const Player &p) {
         CmdEndRenderPass(c);
     }
 }
-bool Gfx::MakeTarget(VkFormat f, VkColorSpaceKHR space, VkImageLayout layout, Target &t) try {
+void Gfx::Record(VkCommandBuffer c, MapView &view, const Player &p) {
+    ImGui::SetCurrentContext(imgui);
+    ImGui::GetIO().DisplaySize = {float(w_), float(h_)};
+    ImGui_ImplVulkan_NewFrame();
+    ImGui::NewFrame();
+    view.Draw(p);
+    ImGui::Render();
+    VkClearValue v{};
+    v.color = {{.03f, .035f, .04f, 1}};
+    Pass(c, map_, w_, h_, v);
+}
+// Where the compass is on a screen of this size.
+static VkRect2D Strip(uint32_t w, uint32_t h) {
+    const float k = Compass::Scale(float(w), float(h));
+    const uint32_t e = std::min(w, uint32_t(std::ceil(2 * Compass::kHalf * k)));
+    return {{int32_t((w - e) / 2), int32_t(Compass::kTop * k)}, {e, std::max(1u, uint32_t(Compass::kHeight * k) + 1)}};
+}
+bool Gfx::Record(VkCommandBuffer c, const Compass &compass, const MapView &view, uint32_t w, uint32_t h) try {
+    const VkExtent2D e = Strip(w, h).extent;
+    if (!HasStrip(w, h)) {
+        if (strip_.image) QueueWaitIdle(d_.queue);
+        Drop(strip_);
+        Make(strip_, e.width, e.height);
+        sw_ = w;
+        sh_ = h;
+    }
+    ImGui::SetCurrentContext(imgui);
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = {float(e.width), float(e.height)};
+    ImGui_ImplVulkan_NewFrame();
+    ImGui::NewFrame();
+    compass.Draw(ImGui::GetBackgroundDrawList(), view, Compass::Scale(float(w), float(h)));
+    ImGui::Render();
+    Pass(c, strip_, e.width, e.height, {});
+    return true;
+} catch (const std::exception &e) {
+    error = e.what();
+    return false;
+}
+bool Gfx::MakeTarget(VkFormat f, VkColorSpaceKHR space, VkImageLayout layout, Target &t, bool over) try {
     const bool srgb =
         f == VK_FORMAT_B8G8R8A8_SRGB || f == VK_FORMAT_R8G8B8A8_SRGB || f == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
     t.mode = space == VK_COLOR_SPACE_HDR10_ST2084_EXT           ? 2
@@ -321,11 +373,11 @@ bool Gfx::MakeTarget(VkFormat f, VkColorSpaceKHR space, VkImageLayout layout, Ta
     VkAttachmentDescription a{};
     a.format = f;
     a.samples = VK_SAMPLE_COUNT_1_BIT;
-    a.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    a.loadOp = over ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     a.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     a.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    a.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    a.initialLayout = over ? layout : VK_IMAGE_LAYOUT_UNDEFINED;
     a.finalLayout = layout;
     VkAttachmentReference ar{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkSubpassDescription sp{};
@@ -337,7 +389,7 @@ bool Gfx::MakeTarget(VkFormat f, VkColorSpaceKHR space, VkImageLayout layout, Ta
                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                             0,
-                            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT,
                             0};
     VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rp.attachmentCount = 1;
@@ -374,6 +426,9 @@ bool Gfx::MakeTarget(VkFormat f, VkColorSpaceKHR space, VkImageLayout layout, Ta
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineColorBlendAttachmentState ba{};
     ba.colorWriteMask = 15;
+    ba.blendEnable = over;
+    ba.srcColorBlendFactor = ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    ba.dstColorBlendFactor = ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = 1;
     cb.pAttachments = &ba;
@@ -406,25 +461,27 @@ void Gfx::DropTarget(Target &t) {
     if (t.pass) DestroyRenderPass(d_.device, t.pass, nullptr);
     t = {};
 }
-void Gfx::Compose(VkCommandBuffer c, const Target &t, VkFramebuffer fb, uint32_t w, uint32_t h) {
+void Gfx::Onto(VkCommandBuffer c, const Target &t, VkFramebuffer fb, VkRect2D r, const Canvas &from, float alpha) {
     VkRenderPassBeginInfo b{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     b.renderPass = t.pass;
     b.framebuffer = fb;
-    b.renderArea.extent = {w, h};
+    b.renderArea = r;
     CmdBeginRenderPass(c, &b, VK_SUBPASS_CONTENTS_INLINE);
-    const VkViewport v{0, 0, float(w), float(h), 0, 1};
-    const VkRect2D s{{0, 0}, {w, h}};
+    const VkViewport v{float(r.offset.x), float(r.offset.y), float(r.extent.width), float(r.extent.height), 0, 1};
     CmdSetViewport(c, 0, 1, &v);
-    CmdSetScissor(c, 0, 1, &s);
+    CmdSetScissor(c, 0, 1, &r);
     CmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, t.pipe);
-    CmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pl_, 0, 1, &set_, 0, nullptr);
-    const struct {
-        int m;
-        float w;
-    } pc{t.mode, 203.f};
-    CmdPushConstants(c, pl_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8, &pc);
+    CmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pl_, 0, 1, &from.set, 0, nullptr);
+    const Push pc{t.mode, 203.f, r.offset.x, r.offset.y, alpha};
+    CmdPushConstants(c, pl_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
     CmdDraw(c, 3, 1, 0, 0);
     CmdEndRenderPass(c);
+}
+void Gfx::Compose(VkCommandBuffer c, const Target &t, VkFramebuffer fb, uint32_t w, uint32_t h) {
+    Onto(c, t, fb, {{0, 0}, {w, h}}, map_, 1);
+}
+void Gfx::ComposeStrip(VkCommandBuffer c, const Target &t, VkFramebuffer fb, uint32_t w, uint32_t h, float alpha) {
+    Onto(c, t, fb, Strip(w, h), strip_, alpha);
 }
 void Gfx::Shutdown() {
     if (!d_.device || !DeviceWaitIdle) return;
@@ -436,7 +493,8 @@ void Gfx::Shutdown() {
         imgui = nullptr;
         backend_ = false;
     }
-    DropColor();
+    Drop(map_);
+    Drop(strip_);
     for (const Tex &t : tex_) {
         DestroyImageView(d_.device, t.v, nullptr);
         DestroyImage(d_.device, t.i, nullptr);

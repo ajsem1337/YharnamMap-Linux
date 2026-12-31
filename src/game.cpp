@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game.h"
 #include "block.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
 #include <dlfcn.h>
 namespace ym {
 template <class F> static F Host(const char *name) { return reinterpret_cast<F>(dlsym(RTLD_DEFAULT, name)); }
@@ -28,6 +32,88 @@ bool GameBossFight() {
     for (const uintptr_t bar : {0x165c, 0x1670, 0x1684})
         if (int32_t foe = -1; Read(man + bar, &foe, 4) && foe != -1) return true;
     return false;
+}
+template <class T> static bool Get(uintptr_t at, T &v) { return Read(at, &v, sizeof v); }
+static uintptr_t Pointer(uintptr_t at) {
+    uintptr_t p = 0;
+    return at && Get(at, p) ? p : 0;
+}
+// The menu manager's open windows. The loading screen's is there until it has faded away, a second longer than
+// the loading itself: the world runs under it already.
+static bool LoadingScreen(uintptr_t man) {
+    struct Windows {
+        uint64_t at[8];
+        uint32_t n;
+        bool operator==(const Windows &) const = default;
+    };
+    static Windows seen{};
+    static bool there = false;
+    Windows w{};
+    if (!Read(man + 0x1a78, &w, offsetof(Windows, n) + 4)) return true;
+    w.n = std::min(w.n, 8u);
+    std::fill(w.at + w.n, w.at + 8, 0);
+    if (w == seen) return there; // looked into only when they change
+    seen = w;
+    there = false;
+    for (uint32_t i = 0; i < w.n; ++i) there |= Pointer(w.at[i]) == 0x80539c460;
+    return there;
+}
+// The same version: nothing of the game's own on the screen but its picture of the world. All of it is only read;
+// what cannot be read counts as "no". Found in the game's code and compared with its screen.
+static bool Playing() {
+    if (BlockBusy() || BlockGameMenu()) return false;
+    int32_t menu[10]{}; // the menu manager from +0x54: a menu's state; +0x58 a talk; +0x78 a question
+    const uintptr_t man = Pointer(0x805562878);
+    if (!man || !Get(man + 0x54, menu)) return false;
+    if (menu[0] || menu[1] || menu[9]) return false;
+    if (LoadingScreen(man)) return false;
+    uint8_t in_save = 0;
+    if (const uintptr_t flow = Pointer(0x805580e38);
+        !flow || !Get(flow + 0xb11, in_save) || !in_save || Pointer(flow + 0xa88)) // the title; a menu's window
+        return false;
+    uint8_t loading = 1, in_game[2]{};
+    if (!Get(0x80556286b, loading) || loading) return false; // CSNowLoadingHelper: the update of the world runs
+    if (const uintptr_t h = Pointer(0x80553e8b8); !h || !Get(h + 0x50, in_game) || !(in_game[0] | in_game[1]))
+        return false;
+    uint8_t cutscene = 1; // SprjRemo's manager: one runs, or waits to
+    const uintptr_t remo = Pointer(Pointer(0x805540058) + 8);
+    return remo && Get(remo + 0x168, cutscene) && !(cutscene & 1) && !Pointer(remo + 0xf8);
+}
+static Echoes LostEchoes() {
+    struct {
+        float x, y, z, more[11];
+        int32_t echoes;
+        uint32_t block;
+    } r;
+    static_assert(offsetof(decltype(r), echoes) == 0x38);
+    const uintptr_t data = Pointer(0x80553b130);
+    uint8_t left = 0;
+    if (!data || !Get(data + 0x28, left) || !left || !Get(Pointer(data + 0x30), r) || r.echoes <= 0 ||
+        !std::isfinite(r.x + r.y + r.z))
+        return {};
+    return {true, r.block, r.x, r.y, r.z};
+}
+bool GameLook(Look &l) {
+    static const auto where = Host<int (*)(BbMapLocation *)>("runtime_map_location");
+    static bool known = false; // the version stays what it is
+    if (!where || !(known = known || GameFlag(9401) >= 0) || !Playing()) return false;
+    float to[3]; // where the camera looks, in the world
+    const uintptr_t view = Pointer(Pointer(0x80553e8f8) + 8);
+    if (!view || !Get(view + 0x30, to) || !std::isfinite(to[0]) || !std::isfinite(to[2]) ||
+        std::hypot(to[0], to[2]) < 1e-3f)
+        return false;
+    BbMapLocation p{};
+    if (!where(&p) || !p.valid) return false;
+    l.me = {true, p.block, p.x, p.y, p.z, p.yaw};
+    l.heading = Compass::Bearing(-to[2], -to[0]);
+    static Echoes lost; // they stay where they are: four looks a second are enough
+    static std::chrono::steady_clock::time_point looked;
+    if (const auto now = std::chrono::steady_clock::now(); now - looked > std::chrono::milliseconds(250)) {
+        looked = now;
+        lost = LostEchoes();
+    }
+    l.echoes = lost;
+    return true;
 }
 bool GameTravelSupported() {
     static const auto f = Host<int (*)()>("runtime_atlas_travel_supported");

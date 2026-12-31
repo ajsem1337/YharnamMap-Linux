@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Compass while playing, laid out as in the original and drawn with its artwork: directions by the camera, beacons,
+  markers, lost blood echoes and nearby points (off at first). Each part has its switch in the map menu.
+- It hides in menus, dialogue, cutscenes and loading screens. Game version 1.09 only; other versions show no compass.
+- The map's data is read in the background when the game starts, and its sheets when the map is first opened.
+
 ## 0.1.0-alpha - 2026-12-31
 
 First public version. Tested on one computer with bbport 0.70-linux.13 and game version 1.09.

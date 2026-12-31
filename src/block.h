@@ -12,7 +12,8 @@ bool BlockInstall(void *sdl, bool view); // view: a tap of View opens the map, a
 bool BlockAtlas(void (*open)());         // the Map tile of the game's quick menu calls this instead of opening Atlas
 void BlockSet(bool open);
 bool BlockIsOpen();
-bool BlockBusy(); // bbport's own menu, text prompt or Atlas has the input
+bool BlockGameMenu(); // one of the game's menus or lists is open, as bbport sees it
+bool BlockBusy();     // bbport's own menu, text prompt or Atlas has the input
 // Every gamepad event. pass: the game's own event handling may see it. fired: View was tapped just now.
 struct PadEvent {
     bool pass, fired;

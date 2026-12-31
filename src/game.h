@@ -3,11 +3,14 @@
 // of event flags and a lamp travel that uses the game's own calls. Everything is found by symbol name; what is
 // missing makes its function unavailable, nothing else. Nothing is written into the game's memory from here.
 #pragma once
-#include "map_data.h"
+#include "compass.h"
 #include <cstdint>
 namespace ym {
-int GameFlag(uint32_t id);  // 1, 0, -1 cannot be read
-bool GameBossFight();       // a boss's bar is on the screen
+int GameFlag(uint32_t id); // 1, 0, -1 cannot be read
+bool GameBossFight();      // a boss's bar is on the screen
+// Whether the compass may be seen: in the world, with no menu, dialogue, cutscene or loading. Then `heading` is where
+// the camera looks (degrees clockwise from the map's top), and `lost` the blood echoes left behind.
+bool GameLook(Look &l);
 bool GameTravelSupported(); // Hunter's Atlas is on, with travel allowed
 // bbport travels only from the game's open quick menu, so the map opens it beneath itself first.
 class TravelRun {

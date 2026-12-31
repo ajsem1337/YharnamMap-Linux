@@ -3,10 +3,13 @@
 // plain colour, presses the map's key and writes what was presented (raw RGBA) to files.
 #include <SDL3/SDL.h>
 #include <vulkan/vulkan.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
+#include <string>
 #include <vector>
 #include <atomic>
 #include <thread>
@@ -57,9 +60,55 @@ HOST int runtime_atlas_travel_request(const Travel *t) {
     travel_status = 1;
     return 1;
 }
+// The game's memory as the compass reads it, only in its own test.
+static bool in_world = false;
+static std::map<uintptr_t, std::vector<uint8_t>> memory;
+template <class T> static void Put(uintptr_t at, T x) {
+    for (auto &[a, m] : memory)
+        if (at >= a && at + sizeof x <= a + m.size()) std::memcpy(m.data() + (at - a), &x, sizeof x);
+}
+enum : uintptr_t {
+    kMenu = 0x1000000,
+    kFlow = 0x2000000,
+    kLoad = 0x3000000,
+    kRemo = 0x4000000,
+    kView = 0x5000000,
+    kData = 0x6000000
+};
+static void World() {
+    for (const uintptr_t p :
+         {0x805562878, 0x805580e38, 0x80553e8b8, 0x805540058, 0x80553e8f8, 0x80553b130, 0x80556286b})
+        memory[p].resize(8);
+    for (const uintptr_t p : {kMenu, kFlow, kLoad, kRemo, kView, kData}) memory[p].resize(0x2000);
+    Put<uint64_t>(0x805562878, kMenu);
+    for (const int bar : {0x165c, 0x1670, 0x1684}) Put(kMenu + bar, -1);
+    Put<uint64_t>(kMenu + 0x1a78, kMenu + 0x100); // a window, once they are counted
+    Put<uint64_t>(kMenu + 0x100, 0x80539c460);
+    Put<uint64_t>(0x805580e38, kFlow);
+    Put<uint8_t>(kFlow + 0xb11, 1);
+    Put<uint64_t>(0x80553e8b8, kLoad);
+    Put<uint8_t>(kLoad + 0x50, 1);
+    Put<uint64_t>(0x805540058, kRemo);
+    Put<uint64_t>(kRemo + 8, kRemo + 0x1000);
+    Put<uint64_t>(0x80553e8f8, kView);
+    Put<uint64_t>(kView + 8, kView + 0x1000);
+    Put(kView + 0x1030, 1.f); // looks north
+    Put<uint64_t>(0x80553b130, kData);
+    Put<uint8_t>(kData + 0x28, 1);
+    Put<uint64_t>(kData + 0x30, kData + 0x1000);
+    Put(kData + 0x1000, me.x + 40);
+    Put(kData + 0x1004, me.y);
+    Put(kData + 0x1008, me.z - 40);
+    Put(kData + 0x1038, 1431);
+    Put(kData + 0x103c, me.block);
+    in_world = true;
+}
 HOST int runtime_map_read(uintptr_t at, void *out, uint64_t n) {
     static const uintptr_t man = 0x1000000;
     const int none = -1;
+    if (in_world)
+        for (const auto &[a, m] : memory)
+            if (at >= a && at + n <= a + m.size()) return std::memcpy(out, m.data() + (at - a), n) != nullptr;
     if (at == 0x805562878 && n == 8) return std::memcpy(out, &man, 8) != nullptr;
     if (at == man + 0x165c && n == 4) return std::memcpy(out, &boss_foe, 4) != nullptr;
     if ((at == man + 0x1670 || at == man + 0x1684) && n == 4) return std::memcpy(out, &none, 4) != nullptr;
@@ -253,7 +302,7 @@ int main(int c, char **v) {
         vj = gp ? SDL_GetGamepadJoystick(gp) : nullptr;
         if (!gp) std::printf("no virtual pad: %s\n", SDL_GetError());
     }
-    if (c > 5 && (!strcmp(v[5], "pad") || !strcmp(v[5], "travel"))) {
+    if (c > 5 && (!strcmp(v[5], "pad") || !strcmp(v[5], "travel") || !strcmp(v[5], "compass"))) {
         // The game polls every 8 ms as sample.c does; `log` gets each press it sees. Every step ends with a look at the
         // picture.
         enum { A = 0, B = 1, Y = 3, VIEW = 4, START = 6, L3 = 7, R3 = 8, RB = 10, UP = 11, LEFT = 13 };
@@ -266,6 +315,7 @@ int main(int c, char **v) {
         int fails = 0;
         // The swapchain may hand back an image not shown for many frames: only one newer than the last judged counts.
         int fno = 0, newest = 0;
+        Uint64 spent = 0, presents = 0;
         std::vector<int> last(n, 0);
         auto frame = [&]() -> int {
             ++fno;
@@ -340,7 +390,10 @@ int main(int c, char **v) {
             pr.swapchainCount = 1;
             pr.pSwapchains = &sw;
             pr.pImageIndices = &i;
+            const Uint64 before = SDL_GetTicksNS();
             VK(vkQueuePresentKHR(q, &pr));
+            spent += SDL_GetTicksNS() - before;
+            ++presents;
             vkQueueWaitIdle(q);
             if (look) {
                 const uint8_t *o = (uint8_t *)px + (W * (H / 2) + W / 3) * 4;
@@ -373,6 +426,93 @@ int main(int c, char **v) {
             log.clear();
         };
         const bool view = !getenv("YHARNAM_MAP_PAD");
+        if (!strcmp(v[5], "compass")) {
+            const float k = std::min(float(H), W * 9 / 16.f) / 1080;
+            // Pixels of the game's picture changed: where the compass is, and elsewhere.
+            const auto count = [&](int &in, int &out) {
+                in = out = 0;
+                for (uint32_t y = 0; y < H; ++y)
+                    for (uint32_t x = 0; x < W; ++x) {
+                        const uint8_t *o = (uint8_t *)px + (size_t(y) * W + x) * 4;
+                        if (o[0] == 255 && o[1] == 0 && o[2] == 255) continue;
+                        const bool strip = std::abs(x + .5f - W / 2.f) < 263 * k && y > 25 * k && y < 134 * k;
+                        ++(strip ? in : out);
+                    }
+            };
+            const auto is = [&](const char *what, bool shown, int ms = 700) {
+                wait(ms);
+                int in, out;
+                count(in, out);
+                const bool ok = (in > 0) == shown && !out && !map;
+                std::printf("%s  %s (%d changed, %d outside)\n", ok ? "ok  " : "FAIL", what, in, out);
+                fails += !ok;
+            };
+            const auto save = [&](const char *name) {
+                std::ofstream(out + "/compass-" + name + ".rgba", std::ios::binary)
+                    .write((char *)px, size_t(W) * H * 4);
+            };
+            const auto cost = [&](const char *what, bool turn) {
+                spent = presents = 0;
+                for (int i = 0; i < 400; ++i) {
+                    if (turn) {
+                        const float a = i * .01f;
+                        Put(kView + 0x1030, std::cos(a));
+                        Put(kView + 0x1038, -std::sin(a));
+                    }
+                    frame();
+                }
+                std::printf("      present %s: %.1f us\n", what, spent / 1000. / presents);
+            };
+            is("the title: nothing read, nothing drawn", false);
+            cost("without the compass", false);
+            World();
+            is("in the world: the compass", true);
+            save("north");
+            cost("with the compass at rest", false);
+            cost("with the compass turning", true);
+            Put(kView + 0x1030, 0.f);
+            Put(kView + 0x1038, -1.f); // the world's -z: east
+            is("turned", true, 200);
+            save("east");
+            const auto hides = [&](const char *what, uintptr_t at, auto on, auto off) {
+                Put(at, on);
+                is(what, false, 60);
+                Put(at, off);
+                is("  over: back again", true);
+            };
+            hides("a menu", kMenu + 0x54, 2, 0);
+            hides("a talk", kMenu + 0x58, 4, 0);
+            hides("a question", kMenu + 0x78, 1, 0);
+            hides("a menu's window", kFlow + 0xa88, uint64_t(1), uint64_t(0));
+            hides("the title", kFlow + 0xb11, uint8_t(0), uint8_t(1));
+            hides("loading asked for", 0x80556286b, uint8_t(1), uint8_t(0));
+            hides("loading", kLoad + 0x50, uint8_t(0), uint8_t(1));
+            hides("the loading screen fading away", kMenu + 0x1ab8, 1, 0);
+            hides("a cutscene", kRemo + 0x1168, uint8_t(1), uint8_t(0));
+            hides("a cutscene waiting", kRemo + 0x10f8, uint64_t(1), uint64_t(0));
+            menu_now = 1;
+            is("a list bbport knows of", false, 60);
+            menu_now = 0;
+            busy_now = 1;
+            is("bbport's own menu", false, 60);
+            busy_now = 0;
+            me.valid = 0;
+            is("no hunter", false, 60);
+            me.valid = 1;
+            is("  back again", true);
+            Put(kMenu + 0x58, 4);
+            wait(100);
+            Put(kMenu + 0x58, 0);
+            is("between two lines of a talk: not at once", false, 40);
+            tap(VIEW, 60);
+            wait(500);
+            fails += !map;
+            std::printf("%s  the map opens over it\n", map ? "ok  " : "FAIL");
+            tap(B, 60);
+            is("and closed the compass is back", true);
+            std::printf("%d failed\n", fails);
+            return fails != 0;
+        }
         wait(100);
         log.clear();
         if (!strcmp(v[5], "travel")) {

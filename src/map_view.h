@@ -33,6 +33,11 @@ public:
     void Busy(const std::string &text) { busy_ = text; }
     void Notice(const std::string &text);
     bool Polish() const { return pl_; }
+    const MapData &Data() const { return d_; }
+    const std::set<int> &Kinds() const { return shown_; } // of points, switched on
+    void Image(ImDrawList *l, const Sprite &s, ImVec2 a, ImVec2 b, ImU32 c = IM_COL32_WHITE) const;
+    void Text(ImDrawList *l, ImVec2 p, float px, ImU32 c, const std::string &t, float ax = 0, float ay = 0,
+              float halo = 1) const;
     void Open(const Player &p);               // centres on the player
     void Draw(const Player &p);               // between NewFrame and Render
     void Pad(const PadFrame &f) { pad_ = f; } // before Draw, each frame
@@ -131,10 +136,7 @@ private:
     ImVec2 At(float x, float y) const {
         return {size_.x * .5f + (x - cx_) * zoom_ * ui_, size_.y * .5f + (y - cy_) * zoom_ * ui_};
     }
-    void Image(ImDrawList *l, const Sprite &s, ImVec2 a, ImVec2 b, ImU32 c = IM_COL32_WHITE) const;
     void Icon(ImDrawList *l, const char *n, ImVec2 c, float h, ImU32 col = IM_COL32_WHITE) const;
-    void Text(ImDrawList *l, ImVec2 p, float px, ImU32 c, const std::string &t, float ax = 0, float ay = 0,
-              float halo = 1) const;
     ImVec2 Measure(float px, const std::string &t) const;
     bool Visible(ImVec2 p, float m) const { return p.x > -m && p.y > -m && p.x < size_.x + m && p.y < size_.y + m; }
     void Sheet(ImDrawList *l);

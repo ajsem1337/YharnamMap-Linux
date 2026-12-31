@@ -17,6 +17,8 @@ public:
     std::vector<Pin> markers, beacons;
     std::set<std::string> kinds; // points switched on
     bool sea = true, hide_done = false, hide_unlit = false;
+    // The compass, and what it points to.
+    bool compass = true, compass_beacons = true, compass_markers = true, compass_echoes = true, compass_points = false;
     int stamp = 0; // the last one used
     // A missing file is an empty one. One that cannot be read is put aside as <path>.bad, not overwritten.
     bool Load(const std::string &path);
