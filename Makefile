@@ -9,14 +9,24 @@ build/compose.frag.h: shaders/compose.frag ; @mkdir -p build; glslangValidator -
 build/src/gfx.o: build/quad.vert.h build/compose.frag.h
 build/%.o: %.cpp $(wildcard src/*.h) ; @mkdir -p $(dir $@); $(CXX) $(F) $(CXXFLAGS) -c $< -o $@
 out/yharnam-preview: $(CORE) build/src/preview.o build/third_party/imgui/backends/imgui_impl_sdl3.o ; @mkdir -p out; $(CXX) $^ -o $@ -lSDL3 -ldl
-out/libyharnam_map.so: $(CORE) build/src/layer.o build/src/block.o build/src/game.o layer/exports.map ; $(CXX) -shared -Wl,-z,defs -Wl,-z,nodelete -Wl,-Bsymbolic -static-libstdc++ -static-libgcc -Wl,--version-script=layer/exports.map $(filter %.o,$^) -o $@ -ldl -lpthread
+out/libyharnam_map.so: $(CORE) build/src/layer.o build/src/block.o build/src/game.o layer/exports.map ; @mkdir -p out; $(CXX) -shared -Wl,-z,defs -Wl,-z,nodelete -Wl,-Bsymbolic -static-libstdc++ -static-libgcc -Wl,--version-script=layer/exports.map $(filter %.o,$^) -o $@ -ldl -lpthread
 test: out/mock-game out/libyharnam_map.so out/floors out/pad out/state
 	./out/state out
 	./out/floors | tail -1
 	./out/pad
 	./tests/run.sh
 out/state: tests/state.cpp build/src/progress.o build/src/pins.o build/src/map_data.o $(wildcard src/*.h) ; @mkdir -p out; $(CXX) $(F) $(CXXFLAGS) $(filter-out %.h,$^) -o $@
-out/mock-game: tests/mock_game.cpp ; $(CXX) -std=c++20 $(CXXFLAGS) -Wall -rdynamic $(MOCKFLAGS) $< -o $@ -lvulkan -lSDL3 -ldl
-out/floors: tests/floors.cpp src/map_data.cpp ; $(CXX) -std=c++20 $(CXXFLAGS) $^ -o $@
-out/pad: tests/pad.cpp build/src/map_data.o build/src/progress.o build/src/pins.o build/src/map_view.o build/src/map_ui.o $(filter-out %vulkan.o,$(patsubst %.cpp,build/%.o,$(IM))) $(wildcard src/*.h) ; $(CXX) $(F) $(CXXFLAGS) $(filter-out %.h,$^) -o $@
+out/mock-game: tests/mock_game.cpp ; @mkdir -p out; $(CXX) -std=c++20 $(CXXFLAGS) -Wall -rdynamic $(MOCKFLAGS) $< -o $@ -lvulkan -lSDL3 -ldl
+out/floors: tests/floors.cpp src/map_data.cpp ; @mkdir -p out; $(CXX) -std=c++20 $(CXXFLAGS) $^ -o $@
+out/pad: tests/pad.cpp build/src/map_data.o build/src/progress.o build/src/pins.o build/src/map_view.o build/src/map_ui.o $(filter-out %vulkan.o,$(patsubst %.cpp,build/%.o,$(IM))) $(wildcard src/*.h) ; @mkdir -p out; $(CXX) $(F) $(CXXFLAGS) $(filter-out %.h,$^) -o $@
+VERSION ?= dev
+P := YharnamMap-Linux-$(VERSION)-x86_64
+dist: out/libyharnam_map.so # the release archive: no map data in it
+	rm -rf out/$(P) out/$(P).tar.gz; mkdir -p out/$(P)/out out/$(P)/layer out/$(P)/licenses
+	cp install.sh README.md CHANGELOG.md LICENSE out/$(P)/; cp layer/yharnam_map.json out/$(P)/layer/
+	cp third_party/imgui/LICENSE.txt out/$(P)/licenses/imgui.txt; cp third_party/bcdec-LICENSE.txt out/$(P)/licenses/bcdec.txt
+	cp third_party/nlohmann-json-LICENSE.txt out/$(P)/licenses/nlohmann-json.txt
+	strip -o out/$(P)/out/libyharnam_map.so $<
+	tar -C out --sort=name --owner=0 --group=0 --numeric-owner -czf out/$(P).tar.gz $(P)
 clean: ; rm -rf build out
+.PHONY: all test dist clean

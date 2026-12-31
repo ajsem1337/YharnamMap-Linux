@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.1.0-alpha - 2026-12-31
+
+First public version. Tested on one computer with bbport 0.70-linux.13 and game version 1.09.
+
+- Native Vulkan layer that draws the data of *Map of Yharnam* v1.2 (BB Port) by ScarletWong. The data is not included.
+- Yharnam, the Hunter's Nightmare and the Chalice Dungeons, with floors and the hunter's position.
+- Lit lamps and travel to them, through bbport's Hunter's Atlas.
+- 100 markers, 5 beacons, and points of interest with their state.
+- Gamepad, keyboard and mouse. View, N, M and the quick menu's *Map* tile open the map.
+- Installer that takes the data out of the mod's archive, and removes everything but your markers again.
+
+Not tested: HDR output, NVIDIA and Intel GPUs, Steam Deck, online play and Seamless Co-op, other bbport versions. The M
+key and the replacement of Hunter's Atlas opened in other ways were tested only without the game. See the README for
+all known limitations.
