@@ -1,5 +1,8 @@
 # YharnamMap-Linux
 
+![Made with AI](https://raw.githubusercontent.com/ajsem1337/ajsem1337/main/assets/made-with-ai.svg)
+[![CI](https://img.shields.io/github/actions/workflow/status/ajsem1337/YharnamMap-Linux/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=F2C9DC&label=CI&labelColor=161B22)](https://github.com/ajsem1337/YharnamMap-Linux/actions/workflows/ci.yml)
+
 Native Vulkan map for Bloodborne on [bbport Linux](https://github.com/ayozetr/bloodborne_linux). Track your position, switch floors, travel to lit lamps and mark points of interest.
 
 Independent implementation using [ScarletWong’s Map of Yharnam](https://www.nexusmods.com/bloodborne/mods/899). Download the map data separately.
@@ -60,3 +63,7 @@ Travel is disabled during boss fights. Some dungeon items have no completion fla
   **[SDL](https://github.com/libsdl-org/SDL)** (zlib), used by the preview program and the tests.
 
 </details>
+
+---
+
+<p align="center"><sub>Built by <a href="https://github.com/ajsem1337">ajsem</a> with AI assistance.</sub></p>
