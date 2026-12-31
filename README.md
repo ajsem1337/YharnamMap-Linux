@@ -7,10 +7,14 @@ Native Vulkan map for Bloodborne on [bbport Linux](https://github.com/ayozetr/bl
 
 Independent implementation using [ScarletWong’s Map of Yharnam](https://www.nexusmods.com/bloodborne/mods/899). Download the map data separately.
 
+[YharnamMap-Linux on Nexus Mods](https://www.nexusmods.com/bloodborne/mods/903)
+
 ## Install
 
-**Alpha** · Linux x86-64 · Bloodborne 1.09 · Vulkan with BC7 · glibc 2.31 or newer (the AppImage has its own) · Bash and unzip  
+**Alpha** · Linux x86-64 · Bloodborne 1.09 · Vulkan with BC7 · Bash and unzip  
 Tested on bbport 0.70-linux.13 with AMD RADV. Other builds may break compatibility.
+
+The bbport AppImage bundles its own glibc. If your bbport build uses the system glibc, the prebuilt **0.2.0-alpha** library requires glibc **2.43** or newer. The current GitHub Actions workflow targets glibc **2.31** or newer.
 
 1. Enable Hunter’s Atlas in bbport, generate its maps and enable lamp travel. Close the game.
 2. Download [Map of Yharnam v1.2 (BB Port)](https://www.nexusmods.com/bloodborne/mods/899?tab=files). Keep the ZIP intact.
