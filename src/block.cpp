@@ -252,8 +252,13 @@ struct Hook {
     void *to;
     int found;
 };
-static int Patch(dl_phdr_info *i, size_t, void *u) { // the first object is the main program
-    auto *hooks = static_cast<Hook *>(u);
+struct Imports {
+    const char *object; // part of its path; null: the main program, which comes first
+    Hook *hooks;
+};
+static int Patch(dl_phdr_info *i, size_t, void *u) {
+    const auto [object, hooks] = *static_cast<Imports *>(u);
+    if (object && !std::strstr(i->dlpi_name, object)) return 0;
     const ElfW(Dyn) *dyn = nullptr;
     uintptr_t ro = 0, ro_end = 0;
     for (int p = 0; p < i->dlpi_phnum; ++p) {
@@ -311,10 +316,17 @@ bool BlockInstall(void *s, bool view) {
                 {"SDL_GetGamepadButton", reinterpret_cast<void *>(Button), 0},
                 {"SDL_GetGamepadAxis", reinterpret_cast<void *>(Axis), 0},
                 {nullptr, nullptr, 0}};
-    dl_iterate_phdr(Patch, h);
+    Imports main{nullptr, h};
+    dl_iterate_phdr(Patch, &main);
     for (Hook *x = h; x->name; ++x)
         if (!x->found) return false;
     view_on = view;
     return true;
+}
+bool BlockAtlas(void (*open)()) {
+    Hook h[] = {{"_ZN5BbMap12OpenFromMenuEv", reinterpret_cast<void *>(open), 0}, {nullptr, nullptr, 0}};
+    Imports gpu{"libbbgpu", h};
+    dl_iterate_phdr(Patch, &gpu);
+    return h->found;
 }
 } // namespace ym

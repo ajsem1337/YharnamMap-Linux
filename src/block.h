@@ -9,6 +9,7 @@
 #include <vector>
 namespace ym {
 bool BlockInstall(void *sdl, bool view); // view: a tap of View opens the map, a hold is the game's
+bool BlockAtlas(void (*open)());         // the Map tile of the game's quick menu calls this instead of opening Atlas
 void BlockSet(bool open);
 bool BlockIsOpen();
 bool BlockBusy(); // bbport's own menu, text prompt or Atlas has the input

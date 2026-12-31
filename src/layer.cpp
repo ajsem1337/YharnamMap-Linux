@@ -62,6 +62,10 @@ static std::mutex input_lock;
 static std::vector<SDL_Event> input;
 static std::atomic<bool> by_pad{false};
 static bool eaten[SDL_SCANCODE_COUNT]; // keys whose press the map took (window thread)
+// One map: whatever asks bbport for Hunter's Atlas gets this one. Atlas itself stays on, for the position, the
+// flags and the travel; if this map cannot be shown, Atlas opens as it always did.
+static void (*atlas_open)(), (*atlas_close)();
+static bool (*atlas_is_open)(), (*atlas_by_pad)();
 static bool SDLCALL Filter(void *, SDL_Event *e) {
     if (usable && e->type >= SDL_EVENT_GAMEPAD_AXIS_MOTION && e->type <= SDL_EVENT_GAMEPAD_REMOVED) {
         const PadEvent p = BlockPad(*e);
@@ -79,12 +83,20 @@ static bool SDLCALL Filter(void *, SDL_Event *e) {
     const SDL_Scancode c = key ? e->key.scancode : SDL_SCANCODE_UNKNOWN;
     const bool known = c > 0 && c < SDL_SCANCODE_COUNT;
     const bool mine = key && known && eaten[c];
+    static bool opener = false; // M, Atlas's key: it opens this map; in the map it is another key's work
+    if (opener && c == SDL_SCANCODE_M && (e->key.repeat || !e->key.down)) {
+        if (!e->key.down) opener = eaten[c] = false;
+        return false;
+    }
     if (mine && !e->key.down) eaten[c] = false;
     if (mine && !is_open && (!e->key.down || e->key.repeat))
         return false; // let go after the map closed: still the map's
-    if (usable && key && c == map_key && !sdl.typing(sdl.window(e->key.windowID)) && (is_open || !BlockBusy())) {
+    const bool atlas = c == SDL_SCANCODE_M && !is_open && atlas_is_open;
+    if (usable && key && (c == map_key || atlas) && !sdl.typing(sdl.window(e->key.windowID)) &&
+        (is_open || !BlockBusy())) {
         if (e->key.down) {
             eaten[c] = true;
+            if (atlas && c != map_key) opener = true;
             if (!e->key.repeat) {
                 by_pad = false;
                 ++toggles;
@@ -100,6 +112,22 @@ static bool SDLCALL Filter(void *, SDL_Event *e) {
         return key && !e->key.down && !mine; // pressed before the map: its release is the game's
     }
     return old_filter ? old_filter(old_user, e) : true;
+}
+static void OpenFromMenu() { // the tile, on the game's pad thread or the window's
+    if (!usable) return atlas_open();
+    if (is_open) return;
+    by_pad = atlas_by_pad && atlas_by_pad();
+    ++toggles;
+}
+static void HookAtlas() {
+    const auto f = [](auto &p, const char *n) {
+        p = reinterpret_cast<std::remove_reference_t<decltype(p)>>(dlsym(RTLD_DEFAULT, n));
+        return p != nullptr;
+    };
+    f(atlas_by_pad, "_ZN11BbAtlasMenu20UsesControllerGlyphsEv");
+    if (!f(atlas_open, "_ZN5BbMap12OpenFromMenuEv") || !BlockAtlas(OpenFromMenu))
+        Log("the Map tile is not where it was in this version");
+    if (!f(atlas_is_open, "_ZN5BbMap6IsOpenEv") || !f(atlas_close, "_ZN5BbMap5CloseEv")) atlas_is_open = nullptr;
 }
 static void HookInput() {
     static bool done = false;
@@ -137,6 +165,7 @@ static void HookInput() {
         return;
     }
     sdl.set(Filter, nullptr);
+    HookAtlas();
     usable = true;
     Log("ready, key %s%s", k.c_str(), view ? ", gamepad View" : "");
 }
@@ -522,6 +551,10 @@ static bool Paint(Dev &d, VkQueue q, const VkPresentInfoKHR &p, VkSemaphore *sig
 static VKAPI_ATTR VkResult VKAPI_CALL QueuePresent(VkQueue q, const VkPresentInfoKHR *p) {
     Dev *d = Find(q);
     HookInput();
+    if (usable && atlas_is_open && atlas_is_open()) { // opened some other way: its own shortcut or bbport's menu
+        atlas_close();
+        if (!is_open) ++toggles;
+    }
     bool opened = false;
     if (const int t = toggles.exchange(0); t & 1 && !travelling) {
         opened = !is_open;

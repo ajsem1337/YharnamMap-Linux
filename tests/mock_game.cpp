@@ -26,6 +26,11 @@ static int menu_now;
 extern "C" __attribute__((visibility("default"))) int bbgpu_pointer_wanted() { return menu_now; }
 // Hunter's Atlas as bbport exports it: flags, the quick menu and the travel, each frame moved on by GameFrame().
 #define HOST extern "C" __attribute__((visibility("default")))
+static bool atlas_shown = false;
+namespace BbMap {
+__attribute__((visibility("default"))) bool IsOpen() { return atlas_shown; }
+__attribute__((visibility("default"))) void Close() { atlas_shown = false; }
+} // namespace BbMap
 struct Travel { // BbAtlasTravelDestination
     int return_point;
     uint32_t unlock_flag, on[8], off[8];
@@ -550,6 +555,34 @@ int main(int c, char **v) {
                         reads.load(), leaks.load(), opened);
             fails += !ok;
             log.clear();
+        }
+        {
+            const auto key = [&](SDL_Scancode k, bool down, bool repeat = false) {
+                SDL_Event e{};
+                e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+                e.key.scancode = k;
+                e.key.down = down;
+                e.key.repeat = repeat;
+                SDL_PushEvent(&e);
+                wait(40);
+            };
+            log.clear();
+            key(SDL_SCANCODE_M, true);
+            for (int i = 0; i < 4; ++i) key(SDL_SCANCODE_M, true, true);
+            key(SDL_SCANCODE_M, false);
+            expect("M, Atlas's key, opens this map", "", true);
+            key(SDL_SCANCODE_ESCAPE, true);
+            key(SDL_SCANCODE_ESCAPE, false);
+            expect("held M put no marker: one Esc closes", "", false);
+            atlas_shown = true;
+            expect("Atlas opened some other way: this map instead", "", true);
+            fails += atlas_shown;
+            key(SDL_SCANCODE_M, true);
+            key(SDL_SCANCODE_M, false);
+            expect("M in the map does not close it", "", true);
+            key(SDL_SCANCODE_N, true);
+            key(SDL_SCANCODE_N, false);
+            expect("N closes it", "", false);
         }
         std::printf("%d failed\n", fails);
         return fails != 0;

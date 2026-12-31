@@ -30,7 +30,7 @@ No game file, save or port file is changed.
 
 | Gamepad (Xbox) | Keyboard, mouse | |
 |---|---|---|
-| View, tapped | N | open and close; View held is the game's |
+| View, tapped | N | open and close; View held is the game's. M and the Map tile of the game's quick menu open it too, in place of Hunter's Atlas |
 | left stick | drag, arrows | move |
 | right stick | wheel | zoom |
 | A | Enter, click | on a lit lamp: travel; elsewhere: place or remove a beacon |
@@ -54,7 +54,7 @@ Variables, for example in `<AppImage>.env`:
 
 | | |
 |---|---|
-| `YHARNAM_MAP_KEY` | the key that opens the map (`N`) |
+| `YHARNAM_MAP_KEY` | the key that opens and closes the map (`N`) |
 | `YHARNAM_MAP_PAD=0` | View stays the game's |
 | `YHARNAM_MAP_LANG` | `engus`, `polpl`, `deude`, ...; otherwise the system's language. The map's own words are English or Polish |
 | `YHARNAM_MAP_STATE` | the file of markers and settings |
